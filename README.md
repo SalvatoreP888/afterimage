@@ -81,26 +81,21 @@ until you allow camera access. Stop a camera before changing its input.
 
 ### Combine two cameras
 
-1. Choose a different device under **Camera 2 input**. Use **Start webcams** to
-   start both, or **Start camera 2** to add a feed while Camera 1 is running.
-2. Mount both cameras so they can see the same area. Under **Camera rig**, open
-   the screen pattern on a phone or tablet, or transfer the offline HTML file.
-   If using full screen, enter it before measuring. Measure the seven squares
-   across in millimeters, excluding the white border, and enter **Grid width**.
-   Keep screen zoom and orientation fixed. For paper, turn off **Use a screen**,
-   print the board at 100% scale, and check that one square is 35 mm wide.
-3. Choose **Calibrate cameras**. Move and tilt the pattern through different
-   positions where both cameras can see it. After 12 views, place the screen or
-   board flat on the floor, pattern up, and confirm in the app. Hold it still
-   until calibration completes.
-4. Use the shared 3D viewer or **Export PLY**. Recalibrate if you move a camera
-   or change its zoom or capture format.
+1. On your Mac, open Afterimage in your browser and select the built-in webcam
+   under **Camera 1 input** and the Logitech under **Camera 2 input**. Start both
+   and allow camera access.
+2. Keep both cameras fixed and pointed at an overlapping area with visible
+   details at different depths, such as door frames, shelves, or furniture.
+   Afterimage automatically compares stable features across both camera feeds.
+3. **Room alignment** shows whether the views have combined. If it keeps looking
+   for anchors, improve the lighting or overlap and try again. If you move a
+   camera after alignment, choose **Retry room alignment**.
 
-The app fits lens parameters and the relative camera poses locally from the
-ChArUco checkerboard. It projects each feed's estimated depth into the
-same room frame and blends observations that land in the same voxel. Independent
-monocular depth estimates and different capture times can leave offsets or
-ghosting. Two feeds require more processing and can lower the depth update rate.
+Afterimage estimates relative camera pose from matching fixed image features
+and inferred depth. It retains stationary surfaces and lets moving observations
+fade, so someone walking past the furniture does not erase the room behind them.
+The floor height and absolute scale are estimates. Use **Reset scene** to rebuild
+the background after moving furniture. Two feeds can lower the depth update rate.
 
 The depth model is approximately 99 MB in the WebGPU configuration or 27 MB in
 the CPU configuration, plus the pose model and runtime files. Download progress
@@ -116,7 +111,7 @@ a smooth viewer does not mean the depth model is processing 30 frames per second
 
 | Control | Effect |
 | --- | --- |
-| Scene half-life | Time for the opacity of an unobserved room sample to halve. |
+| Scene half-life | Time for an unobserved sample to fade in the demo. In live capture, learned room surfaces stay visible. |
 | Motion half-life | The equivalent decay time for person-mask samples. Short values reduce ghosting. |
 | Fade in | How quickly a newly created sample becomes visible. |
 | Color by | Original uses captured RGB. Depth uses estimated distance along the capture camera's forward axis, even while orbiting. Recency maps the time since a sample was last seen over three half-lives for that sample's class. |

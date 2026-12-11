@@ -99,7 +99,7 @@ export function fitVisibleScene(buffers: SplatBuffers | undefined, now: number, 
   if (!buffers?.count) return;
   const axes: [number[], number[], number[]] = [[], [], []];
   for (let i = 0; i < buffers.count; i++) {
-    if (opacityAt(buffers.born[i], buffers.lastSeen[i], buffers.confidence[i], !!buffers.dynamic[i], now, fade) < 0.025) continue;
+    if (opacityAt(buffers.born[i], buffers.lastSeen[i], buffers.confidence[i], !!buffers.dynamic[i], now, fade, !!buffers.fixed[i]) < 0.025) continue;
     const point = buffers.positions.subarray(i * 3, i * 3 + 3);
     if (point.every(Number.isFinite)) axes.forEach((values, axis) => values.push(point[axis]));
   }

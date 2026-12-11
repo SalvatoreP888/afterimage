@@ -44,7 +44,7 @@ export function backprojectCalibrated(u: number, v: number, depth: number, width
   return [wx + w[3], wy + w[7], wz + w[11]];
 }
 
-export function projectFrame(frame: DepthFrame, settings: CaptureSettings, camera?: CameraCalibration): { samples: SplatSample[]; track?: TrackState } {
+export function projectFrame(frame: DepthFrame, settings: CaptureSettings, camera?: CameraCalibration, classify?: (index: number) => { depth: number; dynamic: boolean; fixed?: boolean } | undefined): { samples: SplatSample[]; track?: TrackState } {
   const { width, height, depth, rgba, mask, pose } = frame;
   if (!width || !height || depth.length !== width * height || rgba.length !== width * height * 4 || (mask && mask.length !== width * height)) throw new Error('Depth frame dimensions do not match its buffers.');
   const samples: SplatSample[] = [];
@@ -53,6 +53,9 @@ export function projectFrame(frame: DepthFrame, settings: CaptureSettings, camer
   const positionAt = (u: number, v: number, distance: number) => camera
     ? backprojectCalibrated(u, v, distance, width, height, camera)
     : backproject(u, v, distance, width, height, settings.horizontalFov, settings.cameraHeight);
+  const distanceAt = (d: number) => camera?.inverseDepth
+    ? 1 / (camera.inverseDepth[0] + camera.inverseDepth[1] * clamp(d, 0, 1))
+    : depthToDistance(d, settings.near, settings.far);
   for (let v = stride; v < height - stride; v += stride) {
     for (let u = stride; u < width - stride; u += stride) {
       const i = v * width + u;
@@ -64,13 +67,15 @@ export function projectFrame(frame: DepthFrame, settings: CaptureSettings, camer
       const difference = Math.max(Math.abs(d - depth[i - stride]), Math.abs(d - depth[i + stride]), Math.abs(d - depth[i - stride * width]), Math.abs(d - depth[i + stride * width]));
       // Do not draw long bridging surfaces across depth discontinuities.
       if (!Number.isFinite(difference) || difference > 0.16) continue;
-      const distance = depthToDistance(d, settings.near, settings.far);
+      const observation = classify?.(i);
+      const distance = distanceAt(observation?.depth ?? d);
       samples.push({
         position: positionAt(u, v, distance),
         color: [rgba[i * 4] / 255, rgba[i * 4 + 1] / 255, rgba[i * 4 + 2] / 255],
         radius: Math.max(0.006, distance * stride / focal * 0.9),
         confidence: clamp(0.88 - difference * 2.3, 0.35, 0.88),
-        dynamic: foreground >= 0.55,
+        dynamic: observation?.dynamic ?? foreground >= 0.55,
+        fixed: observation?.fixed,
       });
     }
   }
@@ -90,7 +95,7 @@ export function projectFrame(frame: DepthFrame, settings: CaptureSettings, camer
       }
       if (patch.length) {
         patch.sort((a, b) => a - b);
-        const distance = depthToDistance(patch[Math.floor(patch.length / 2)], settings.near, settings.far);
+        const distance = distanceAt(patch[Math.floor(patch.length / 2)]);
         const position = positionAt(u * width - 0.5, v * height - 0.5, distance);
         const joints = pose.worldLandmarks.length >= 33 ? pose.worldLandmarks.map(p => {
           const [x, y, z] = camera ? transformDirection(camera.worldFromCamera, p.x, p.y, p.z) : [p.x, -p.y, -p.z];
@@ -98,7 +103,7 @@ export function projectFrame(frame: DepthFrame, settings: CaptureSettings, camer
         }) : pose.imageLandmarks.map(p => {
           const x = clamp(Math.round(p.x * width - 0.5), 0, width - 1), y = clamp(Math.round(p.y * height - 0.5), 0, height - 1);
           const sampled = depth[y * width + x];
-          return positionAt(p.x * width - 0.5, p.y * height - 0.5, Number.isFinite(sampled) ? depthToDistance(sampled, settings.near, settings.far) : distance);
+          return positionAt(p.x * width - 0.5, p.y * height - 0.5, Number.isFinite(sampled) ? distanceAt(sampled) : distance);
         });
         if (position.every(Number.isFinite) && joints.every(joint => joint.every(Number.isFinite))) {
           track = { position, confidence: Math.min(pose.confidence, visibility), timestamp: frame.timestamp, joints };

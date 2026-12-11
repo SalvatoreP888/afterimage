@@ -252,7 +252,7 @@ export class SoftwareSplatScene {
     const fade = this.displayFade();
     if(data)for(const i of this.selected){
       const dynamic = !!data.dynamic[i];
-      const alpha = opacityAt(data.born[i], data.lastSeen[i], data.confidence[i], dynamic, now, fade);
+      const alpha = opacityAt(data.born[i], data.lastSeen[i], data.confidence[i], dynamic, now, fade, !!data.fixed[i]);
       if (alpha < .014) continue;
       const base = i * 3;
       const z = data.positions[base + 2];

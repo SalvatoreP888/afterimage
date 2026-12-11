@@ -1,3 +1,4 @@
+import { RoomStability } from './core/RoomStability';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TemporalSplatMap } from './core/TemporalSplatMap';
 import { depthToDistance, projectFrame } from './core/projection';
@@ -28,6 +29,8 @@ export function useCapture(fade: FadeSettings, capture: CaptureSettings, { initi
   const sceneRef = useRef<SplatScene | SoftwareSplatScene | null>(null);
   const [splatMap] = useState(() => new TemporalSplatMap({ capacity: 70000, voxelSize: 0.035 }));
   const mapRef = useRef(splatMap);
+  const room = useRef(new Map<string, RoomStability>());
+  const latestFrame = useRef<DepthFrame | undefined>(undefined);
   const pipelineRef = useRef<VisionPipeline | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const generation = useRef(0);
@@ -37,6 +40,7 @@ export function useCapture(fade: FadeSettings, capture: CaptureSettings, { initi
   const sourceRef = useRef(initialSource);
   const pausedRef = useRef(false);
   const trackRef = useRef<TrackState | undefined>(undefined);
+  const cameraTracks = useRef(new Map<string, TrackState>());
   const counters = useRef({ inferenceMs: 0, captureFps: 0, previousFrame: 0 });
   const [source, setSourceState] = useState(initialSource);
   const [paused, setPausedState] = useState(false);
@@ -50,12 +54,15 @@ export function useCapture(fade: FadeSettings, capture: CaptureSettings, { initi
   const activity = { cameraActive: loading || live, live, loading, requesting };
 
   const clearScene = useCallback(() => {
+    room.current.clear();
+    cameraTracks.current.clear();
     mapRef.current.clear(); renderDirty.current = true; trackRef.current = undefined; sceneRef.current?.setTrack(undefined); sceneRef.current?.clearTrail();
     setMetrics(previous => ({ ...previous, splats: 0, inferenceMs: 0, captureFps: 0, track: undefined }));
   }, []);
 
   const releaseCamera = useCallback(() => {
     generation.current += 1;
+    latestFrame.current = undefined;
     void pipelineRef.current?.dispose();
     pipelineRef.current = null;
     if (streamRef.current) for (const track of streamRef.current.getTracks()) { track.onended = null; track.stop(); }
@@ -78,20 +85,32 @@ export function useCapture(fade: FadeSettings, capture: CaptureSettings, { initi
     pausedRef.current = next; setPausedState(next); pipelineRef.current?.setPaused(next);
   }, []);
 
-  const ingestFrame = useCallback((frame: DepthFrame, camera?: CameraCalibration, updateTrack = true) => {
+  const ingestFrame = useCallback((frame: DepthFrame, camera?: CameraCalibration) => {
     if (pausedRef.current || sourceRef.current !== 'webcam') return;
-    const { samples, track } = projectFrame(frame, settingsRef.current.capture, camera);
+    const id = camera?.id ?? 'cam-1';
+    let stability = room.current.get(id);
+    if (!stability) {
+      stability = new RoomStability();
+      room.current.set(id, stability);
+    }
+    const { samples, track } = projectFrame(frame, settingsRef.current.capture, camera, stability.classify(frame));
     mapRef.current.ingest(samples, frame.timestamp);
     renderDirty.current = true;
-    if (updateTrack) {
-      trackRef.current = track;
-      sceneRef.current?.setTrack(track);
+    if (track) cameraTracks.current.set(id, track);
+    else cameraTracks.current.delete(id);
+    const previousTrack = trackRef.current;
+    const fresh = (candidate?: TrackState) => candidate && frame.timestamp - candidate.timestamp < 0.9 ? candidate : undefined;
+    const preferred = fresh(cameraTracks.current.get('cam-1')) ?? fresh(cameraTracks.current.get('cam-2'));
+    if (preferred !== previousTrack) {
+      trackRef.current = preferred;
+      sceneRef.current?.setTrack(preferred);
     }
   }, []);
 
   const receiveFrame = useCallback((frame: DepthFrame) => {
     if (pausedRef.current || sourceRef.current !== 'webcam') return;
     const { capture, getCalibration, onFrame } = settingsRef.current;
+    latestFrame.current = frame;
     if (onFrame) onFrame(frame);
     else ingestFrame(frame, getCalibration?.());
     const c = counters.current;
@@ -239,7 +258,7 @@ export function useCapture(fade: FadeSettings, capture: CaptureSettings, { initi
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   }, []);
 
-  return { stageRef, videoRef, previewRef, sceneRef, source, setSource, paused, setPaused, status, activity, sceneError, rendererMode, metrics, startCamera, stopCamera, clearScene, ingestFrame, exportPLY };
+  return { latestFrame, stageRef, videoRef, previewRef, sceneRef, source, setSource, paused, setPaused, status, activity, sceneError, rendererMode, metrics, startCamera, stopCamera, clearScene, ingestFrame, exportPLY };
 }
 
 function drawDemoPreview(canvas: HTMLCanvasElement | null, samples: SplatSample[]) {

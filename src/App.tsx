@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CALIBRATION_VIEWS, screenSquareMeters, SQUARE_METERS, type CalibrationPair } from './calibration/board';
-import { useAutoCalibration } from './calibration/useAutoCalibration';
+import type { CalibrationPair } from './calibration/board';
+import { useRoomAlignment } from './calibration/useRoomAlignment';
 import { CameraPreview, type PreviewMode } from './components/CameraPreview';
 import { NumberField, Slider, Toggle } from './components/Controls';
 import { HelpDialog } from './components/HelpDialog';
@@ -28,14 +28,11 @@ export function App() {
   const primary = useCapture(fade, capture, { initialSource: 'demo', refreshDevices, getCalibration: () => fusionRef.current?.[0] });
   const secondary = useCapture(fade, capture, {
     initialSource: 'webcam', refreshDevices,
-    onFrame: frame => { if (fusionRef.current) primary.ingestFrame(frame, fusionRef.current[1], false); },
+    onFrame: frame => { if (fusionRef.current) primary.ingestFrame(frame, fusionRef.current[1]); },
   });
   const [view, setView] = useState<SceneView>('orbit');
   const [colorMode, setColorMode] = useState<ColorMode>('depth');
   const [reduceTrails, setReduceTrails] = useState(false);
-  const [screenBoard, setScreenBoard] = useState(true);
-  const [boardWidth, setBoardWidth] = useState('');
-  const squareMeters = screenBoard ? screenSquareMeters(boardWidth) : SQUARE_METERS;
   const [follow, setFollow] = useState(false);
   const [skeleton, setSkeleton] = useState(false);
   const [trail, setTrail] = useState(true);
@@ -62,11 +59,13 @@ export function App() {
   const canStartPrimary = !secondary.activity.cameraActive || Boolean(pairedPrimaryId);
   const firstId = primary.status.deviceId || pairedPrimaryId;
   const actualSecondId = secondary.status.deviceId || preferredSecondId;
-  const calibration = useAutoCalibration(primary.videoRef, secondary.videoRef, firstId, actualSecondId,
-    activeCount === 2 && Boolean(firstId && actualSecondId && firstId !== actualSecondId));
-  const storedCameras = calibration.rig?.firstId === firstId && calibration.rig.secondId === actualSecondId ? calibration.rig.cameras : undefined;
+  const [alignmentAttempt, setAlignmentAttempt] = useState(0);
+  const alignment = useRoomAlignment(primary.latestFrame, secondary.latestFrame,
+    activeCount === 2 && Boolean(firstId && actualSecondId && firstId !== actualSecondId),
+    JSON.stringify([firstId, actualSecondId, alignmentAttempt]), capture);
+  const storedCameras = alignment && 'cameras' in alignment ? alignment.cameras : undefined;
   const formatChanged = storedCameras && (!matchesFormat(primary.videoRef.current, storedCameras[0]) || !matchesFormat(secondary.videoRef.current, storedCameras[1]));
-  const aligned = !calibration.calibrating && showSecond && !formatChanged ? storedCameras : undefined;
+  const aligned = showSecond && !formatChanged ? storedCameras : undefined;
   const combining = Boolean(aligned && secondary.activity.live);
   const { near, far, cameraHeight, horizontalFov } = capture;
   const guide = source === 'demo' ? DEFAULT_CAPTURE : capture;
@@ -75,8 +74,8 @@ export function App() {
 
   useLayoutEffect(() => {
     if (fusionRef.current !== aligned) {
+      if (fusionRef.current) clearScene();
       fusionRef.current = aligned;
-      clearScene();
     }
   }, [aligned, clearScene]);
 
@@ -101,12 +100,14 @@ export function App() {
   };
   const startPrimary = (pair = false) => {
     if (!canStartPrimary) return;
+    setAlignmentAttempt(previous => previous + 1);
     setPrimaryPreview('rgb');
     void primary.startCamera(pair || secondary.activity.cameraActive ? pairedPrimaryId : deviceId, backend);
     if (secondary.activity.cameraActive) secondary.setPaused(false);
   };
   const startSecondary = () => {
     if (!canStartSecond) return;
+    setAlignmentAttempt(previous => previous + 1);
     primary.setSource('webcam');
     setSecondaryPreview('rgb');
     void secondary.startCamera(secondId, backend);
@@ -117,12 +118,11 @@ export function App() {
     if (secondId) startSecondary();
   };
   const stopWebcams = () => {
-    calibration.cancel();
     primary.stopCamera();
     secondary.stopCamera();
   };
   const showDemo = () => {
-    calibration.cancel();
+    setAlignmentAttempt(previous => previous + 1);
     secondary.stopCamera();
     primary.setSource('demo');
   };
@@ -209,28 +209,14 @@ export function App() {
         <section className="input-section rig-section">
           <div className="section-heading"><h3>Camera rig</h3><span>{activeCount} active</span></div>
           {(dualCapture || showSecond) && <div className="rig-calibration">
-            <label className="screen-choice"><input type="checkbox" checked={screenBoard} disabled={calibration.calibrating}
-              onChange={event => setScreenBoard(event.target.checked)} /> Use a screen</label>
-            {screenBoard ? <>
-              <a className="inline-link" href="/calibration/screen.html" target="_blank" rel="noreferrer">Open screen pattern</a>
-              {' · '}<a href="/calibration/screen.html" download="afterimage-screen-pattern.html">Download offline copy</a>
-              <p id="screen-width-hint" className="muted small-note">Open the pattern on a phone or tablet. Measure all seven squares edge to edge, excluding the white border. Keep zoom and orientation fixed.</p>
-              <label className="screen-choice">Grid width (mm) <input aria-describedby="screen-width-hint" type="number" min="1" max="1000" step="any" value={boardWidth}
-                disabled={calibration.calibrating} onChange={event => setBoardWidth(event.target.value)} /></label>
-            </> : <a className="inline-link" href="/calibration/afterimage-charuco.svg" download>Download printable board</a>}
-            <p className={`small-note ${calibration.progress?.type === 'error' ? 'error' : 'muted'}`} role="status" aria-label="Calibration status">
-              {calibration.calibrating && calibration.progress?.type === 'sample'
-                ? `${calibration.progress.accepted}/${CALIBRATION_VIEWS} views. ${calibration.progress.message}`
-                : calibration.progress?.type === 'floor' || calibration.progress?.type === 'error'
-                  ? calibration.progress.message
-                  : aligned ? activeCount === 2 ? 'Calibrated. Both feeds share one 3D scene.' : 'Calibrated. Start both cameras to combine their views.'
-                    : formatChanged ? 'Camera format changed. Recalibrate to combine the feeds.' : 'Start both cameras and calibrate to combine their views.'}
+            <p className="small-note muted" role="status" aria-label="Room alignment">
+              {formatChanged ? 'Camera format changed. Retry alignment.' : aligned
+                ? `Cameras aligned using ${alignment && 'anchors' in alignment ? alignment.anchors : 0} fixed room anchors.`
+                : alignment && 'message' in alignment ? alignment.message
+                  : 'Start both cameras to align their views automatically.'}
             </p>
-            {calibration.awaitingFloor && <button className="button primary full camera-action" onClick={calibration.beginFloor}>{screenBoard ? 'Screen is on the floor' : 'Board is on the floor'}</button>}
-            {calibration.calibrating
-              ? <button className="button secondary full camera-action" onClick={calibration.cancel}>Cancel calibration</button>
-              : <button className="button secondary full camera-action" disabled={!squareMeters || activeCount !== 2 || !firstId || !actualSecondId || firstId === actualSecondId}
-                onClick={() => calibration.start(squareMeters, screenBoard)}>{aligned ? 'Recalibrate cameras' : 'Calibrate cameras'}</button>}
+            {(aligned || formatChanged) && activeCount === 2 &&
+              <button className="button secondary full camera-action" onClick={() => setAlignmentAttempt(previous => previous + 1)}>Retry room alignment</button>}
           </div>}
           <button className="inline-link" onClick={() => setHelp('rig')}>Camera rig help</button>
         </section>
@@ -240,8 +226,10 @@ export function App() {
       <aside className="rail settings-rail" aria-label="Reconstruction settings">
         <section className="settings-section">
           <h2>Splat behavior</h2>
-          <p className="muted settings-intro">Half-life is the time it takes an unseen splat to lose half its opacity.</p>
-          <Slider label="Scene half-life" value={fade.halfLife} min={.3} max={15} unit="s" onChange={halfLife => setFade(previous => ({ ...previous, halfLife }))} />
+          <p className="muted settings-intro">{source === 'demo'
+            ? 'Half-life controls how quickly unseen points fade.'
+            : 'Learned room surfaces stay visible while moving observations fade.'}</p>
+          {source === 'demo' && <Slider label="Scene half-life" value={fade.halfLife} min={.3} max={15} unit="s" onChange={halfLife => setFade(previous => ({ ...previous, halfLife }))} />}
           <Slider label="Motion half-life" value={fade.motionHalfLife} min={.1} max={5} unit="s" onChange={motionHalfLife => setFade(previous => ({ ...previous, motionHalfLife }))} />
           <Slider label="Fade in" value={fade.fadeIn} min={0} max={1.5} unit="s" onChange={fadeIn => setFade(previous => ({ ...previous, fadeIn }))} />
           <Slider label="Splat size" value={fade.splatSize} min={.5} max={3} onChange={splatSize => setFade(previous => ({ ...previous, splatSize }))} />

@@ -1,7 +1,7 @@
 # Adding four room cameras
 
 The browser prototype can combine **two webcams** into a shared, approximate 3D
-view using [automatic checkerboard calibration](../README.md#combine-two-cameras).
+view using [automatic room-feature alignment](../README.md#combine-two-cameras).
 This toolkit supplies a separate, executable workflow for measuring room coordinates
 and triangulating corresponding 2D landmarks from multiple fixed cameras.
 

@@ -11,6 +11,7 @@ const VERTEX = `
 attribute float radius;
 attribute float born;
 attribute float lastSeen;
+attribute float fixed;
 attribute float confidence;
 attribute float dynamic;
 uniform float uNow;
@@ -37,7 +38,7 @@ void main() {
   float halfLife = max(0.02, mix(uHalfLife, uMotionHalfLife, dynamic));
   float age = max(0.0, uNow - lastSeen);
   float appear = uFadeIn < 0.001 ? 1.0 : smoothstep(0.0, uFadeIn, max(0.0, uNow - born));
-  vOpacity = confidence * appear * exp2(-age / halfLife);
+  vOpacity = confidence * appear * mix(exp2(-age / halfLife), 1.0, fixed);
   // Capture RGB and diagnostic ramps are already encoded for an sRGB display.
   vColor = color;
   if (uColorMode == 1.0) {
@@ -240,14 +241,14 @@ export class SplatScene {
       // Allocate for the cache's bounded arrays once rather than growing GPU buffers every frame.
       if (this.gpuCapacity > 0) this.geometry.dispose();
       this.gpuCapacity = Math.max(1024, buffers.radii.length);
-      for (const [name, size] of [['position', 3], ['color', 3], ['radius', 1], ['born', 1], ['lastSeen', 1], ['confidence', 1], ['dynamic', 1]] as const) {
+      for (const [name, size] of [['position', 3], ['color', 3], ['radius', 1], ['born', 1], ['lastSeen', 1], ['confidence', 1], ['dynamic', 1], ['fixed', 1]] as const) {
         this.geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(this.gpuCapacity * size), size).setUsage(THREE.DynamicDrawUsage));
       }
       this.sortIndex = new Uint32Array(this.gpuCapacity);
       this.sortDepth = new Float32Array(this.gpuCapacity);
       this.geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(this.gpuCapacity), 1).setUsage(THREE.DynamicDrawUsage));
     }
-    const fields: [string, Float32Array, number][] = [['position', buffers.positions, 3], ['color', buffers.colors, 3], ['radius', buffers.radii, 1], ['born', buffers.born, 1], ['lastSeen', buffers.lastSeen, 1], ['confidence', buffers.confidence, 1], ['dynamic', buffers.dynamic, 1]];
+    const fields: [string, Float32Array, number][] = [['position', buffers.positions, 3], ['color', buffers.colors, 3], ['radius', buffers.radii, 1], ['born', buffers.born, 1], ['lastSeen', buffers.lastSeen, 1], ['confidence', buffers.confidence, 1], ['dynamic', buffers.dynamic, 1], ['fixed', buffers.fixed, 1]];
     for (const [name, array, width] of fields) {
       const attr = this.geometry.getAttribute(name) as THREE.BufferAttribute;
       (attr.array as Float32Array).set(array.subarray(0, buffers.count * width));

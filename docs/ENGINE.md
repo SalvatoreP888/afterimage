@@ -10,13 +10,12 @@ The room convention is right +X, up +Y, backward +Z. The unmirrored camera is at
 
 These approximate distances are useful for visualization. They are not measured room coordinates. MediaPipe's world landmarks are hip-relative; the estimated image-space hip depth anchors them in the viewer. A real calibrated multicamera system should replace this anchor with triangulated room coordinates.
 
-In two-camera mode the browser fits each lens and both poses from a printed
-ChArUco checkerboard. It undistorts each pixel ray and transforms each sample to
-the common room frame with its floor at y=0. Camera 1 defines the horizontal forward
-direction. The two streams feed one voxel cache with their own frame timestamps.
-Near/far still map estimated relative depth, so calibrated pose alone does not
-correct independent depth errors or synchronize exposures. Live person tracking
-uses Camera 1.
+In two-camera mode the browser matches stable background features across both
+feeds and estimates Camera 2's pose using Camera 1's inferred depth. It checks
+two independent poses before accepting alignment. The feeds share one voxel
+cache, with an estimated floor height and scene scale. The worker uses an
+approximate camera model and does not synchronize exposures. Person tracking
+prefers Camera 1 and falls back to Camera 2 when its pose estimate is available.
 
 ## Temporal memory
 
@@ -24,7 +23,7 @@ Each voxel stores position, RGB, radius, heuristic confidence, birth time, and l
 
 `opacity = confidence × smoothstep(0, fadeIn, now − born) × 2^(−(now − lastSeen)/halfLife)`.
 
-Person-mask samples use `motionHalfLife`; other samples use `halfLife`. The renderer updates the clock every frame even when depth inference is slower or the camera is paused. Old cells are pruned after their visibility becomes negligible. Confidence is a depth-edge/segmentation heuristic, not a calibrated model probability or geometric uncertainty estimate.
+Moving samples use `motionHalfLife`, and other transient samples use `halfLife`. Live room samples confirmed stable retain their positions and skip age decay. The renderer updates the clock every frame even when depth inference is slower or the camera is paused. Old cells are pruned after their visibility becomes negligible. Confidence is a depth-edge/segmentation heuristic, not a calibrated model probability or geometric uncertainty estimate.
 
 ## Renderer
 
