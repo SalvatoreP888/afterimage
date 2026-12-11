@@ -1,46 +1,74 @@
-# Reconstruction and rendering contract
+# Surface viewer contract
 
-Afterimage projects a real RGB frame using that same frame's **estimated relative inverse depth**. It stores the resulting colored surface samples as Gaussian surfels. It does not optimize a 3D Gaussian Splatting radiance field, recover unseen surfaces, or reconstruct a closed mesh. Standard PLY exports contain points and optional radius/age fields, not trained 3DGS parameters.
+## Inputs and coordinates
 
-## Coordinate frame and scale
-
-The room convention is right +X, up +Y, backward +Z. The unmirrored camera is at `(0, cameraHeight, 0)` and looks down −Z. Horizontal field of view determines the pinhole focal length; square pixels are assumed. The relative inverse-depth model has an arbitrary scale. The near/far controls define a mapping:
+One or two stationary webcams supply unmirrored RGB, relative inverse depth and
+optional MediaPipe masks and image landmarks. Each depth image is at most
+192 × 144. The coordinate frame is +X right, +Y up, −Z forward. Camera 1 sits
+at the assumed height, looking along −Z. Its distance mapping is
 
 `distance = 1 / (1/far + inverseDepth * (1/near - 1/far))`.
 
-These approximate distances are useful for visualization. They are not measured room coordinates. MediaPipe's world landmarks are hip-relative; the estimated image-space hip depth anchors them in the viewer. A real calibrated multicamera system should replace this anchor with triangulated room coordinates.
+The automatic alignment worker estimates Camera 2’s relative position, focal
+length and inverse-depth mapping from shared stationary features. It requires
+two consistent poses. The cameras have independent clocks for exposure and
+inference. All frame timestamps use the page’s monotonic clock in seconds.
+The geometry is approximate and unobserved areas can have holes.
 
-In two-camera mode the browser matches stable background features across both
-feeds and estimates Camera 2's pose using Camera 1's inferred depth. It checks
-two independent poses before accepting alignment. The feeds share one voxel
-cache, with an estimated floor height and scene scale. The worker uses an
-approximate camera model and does not synchronize exposures. Person tracking
-prefers Camera 1 and falls back to Camera 2 when its pose estimate is available.
+## Observations
 
-## Temporal memory
+- Each camera owns a background grid and a per-ray stability classifier. At
+  least five matching observations over at least 1.5 seconds confirm a ray.
+  A mask value above 0.18 interrupts background learning. Confirmed depth
+  survives a person occlusion and model drift for similar RGB.
+- Current unmasked pixels appear immediately in the room layer. A new stable
+  observation at the same pixel replaces the old background. Each ray stores
+  a single learned depth. No historical body mesh accumulates.
+- The current person mask starts at 0.55 confidence. Values between the
+  thresholds leave a gap or reveal a previously learned background.
+- Each surface holds vertex positions, display RGB, valid point indices and
+  triangle indices. Neighboring triangles stop at invalid rays, class changes
+  and large depth jumps. The shorter diagonal is preferred.
+- Both aligned views contribute room geometry. One recent silhouette and
+  its corresponding pose are selected, preferring a tracked mask and Camera 1.
+  This avoids drawing two time-offset copies of the same person.
+- The tracked anchor is the midpoint of visible hips or shoulders. Joints use
+  local masked depth. A four-second path keeps up to 100 ground positions and
+  breaks across long gaps or large jumps. The synthetic walk uses a separate
+  clock that advances only while the demo is playing.
 
-Each voxel stores position, RGB, radius, heuristic confidence, birth time, and last observation time. Static and person-mask observations use separate voxel namespaces. Repeated observations update the same voxel while keeping its birth time. The LRU cache has a hard capacity; default 65,000 cells. Out-of-order observations cannot refresh existing cells.
+## Drawing and interaction
 
-`opacity = confidence × smoothstep(0, fadeIn, now − born) × 2^(−(now − lastSeen)/halfLife)`.
+`RoomScene` owns the only drawing canvas, Three.js camera, OrbitControls,
+scheduled draw, resize observer, projected guides and labels. The first frame
+fits the current geometry. Demo uses orthographic framing. Live Front looks
+along Camera 1’s axis for natural proportions, while Orbit starts at a small
+offset. Top looks down at the room. Follow retargets the virtual camera.
+The grid and guides provide orientation without writing depth. Color changes
+preserve the camera. There is no object picking.
 
-Moving samples use `motionHalfLife`, and other transient samples use `halfLife`. Live room samples confirmed stable retain their positions and skip age decay. The renderer updates the clock every frame even when depth inference is slower or the camera is paused. Old cells are pruned after their visibility becomes negligible. Confidence is a depth-edge/segmentation heuristic, not a calibrated model probability or geometric uncertainty estimate.
+WebGL2 handles depth testing across overlapping room and person meshes.
+Three.js built-in materials draw indexed triangles and sample points. Attributes
+grow to peak layer size and are reused. The static demo room is uploaded once
+per color change. The three live layers have at most 82,944 vertices total.
+Rendering is scheduled on data or view changes. The demo requests updates
+every 50 ms. Renderer FPS counts actual draws, and depth Hz counts frame
+deliveries. Neither value is guaranteed.
 
-## Renderer
+On initialization failure, shader failure or context loss, Canvas2D replaces
+the WebGL canvas and rasterizes the same triangles with a CPU depth buffer.
+Its backing resolution is capped at 1000 × 850 with preserved aspect. WebGL
+caps pixel ratio at 1.75. Pointer rotation, pinch, zoom buttons and presets
+share one controller. Hidden pages pause input and a reduced-motion preference
+starts Demo with a still frame. Disposal cancels drawing, disconnects the
+observer and releases controls, geometry, materials and the context.
 
-One Three.js scene owns a single WebGL context, one perspective camera, one RAF loop, one point geometry, and one custom shader. Every point is a truncated Gaussian alpha footprint. A perspective-derived ellipse approximates the footprint of an isotropic 3D Gaussian. No learned covariance, spherical harmonics, differentiable optimization, or screen-space densification is implemented. Splats are sorted back-to-front after data updates and at up to about 8 Hz during camera-only changes, with normal alpha compositing; very rapid camera motion can briefly show sorting artifacts.
+## Export and verification
 
-Typed arrays and reused GPU attributes bound memory. Geometry uploads follow ingestion; shader-only aging continues between uploads. Pixel ratio is capped at 1.75. Rendering pauses while the document is hidden. Orbit, front, and top views, focus-follow, reset, skeleton, and a fading ground-projected path expose the same scene. The path resets on a large tracking jump rather than drawing a false link across a discontinuity.
+PLY serializes valid points from the current layers with their original RGB,
+alpha, nominal display radius, age at the current frame and a person flag.
+This is a point cloud with approximate units. It excludes guide overlays.
+The preview triangles are not a watertight reconstruction.
 
-If WebGL2 context creation fails, `SoftwareSplatScene` renders the **same actual SplatBuffers** through Canvas2D. It displays up to 7,600 sampled surfels, prioritizes current person observations, applies the same age-opacity equation, and draws cached Gaussian sprites in perspective with depth sorting. The original cache and export remain full resolution. It has the same public scene API and uses a capped 20 Hz rendering loop. Pointer orbit, shift/right-drag pan, wheel/pinch zoom, named views, follow, skeleton, and aging path are retained. It is explicitly presented as a software preview. Exactly one primary renderer is active; there is no alternate invented room replacing failed live data. This preview is a pragmatic software approximation, not evidence that the GPU shader was validated.
-
-The floor/grid and small source-camera frustum are orientation guides. The reference floor does not write depth and therefore cannot erase inferred points below y=0. The guide uses a nominal camera height of 1.35; actual geometry uses the capture configuration.
-
-The synthetic demo is deterministic fabricated geometry for inspecting motion and fading without camera permission. Its coordinates are known by construction and are never reported as webcam measurements.
-
-## Integration
-
-`sampleDemo`, `TemporalSplatMap.ingest`, `SplatScene.update`, and `TrackState.timestamp` all use **the same monotonic time in seconds**, ordinarily `performance.now()/1000`. `SplatScene` renders itself. Call `update(map.buffers(), now, fade)` after ingest/prune; it is also safe to call during a settings update. Call `setTrack` on each valid observation, and `clearTrail` when changing source or resetting. `dispose` tears down the RAF loop, observers, controls, geometries, materials, and WebGL context.
-
-Numerical tests cover fade half-lives, birth/observation times, LRU capacity, static/dynamic separation, pinhole signs, relative-depth mapping, mask handling, PLY structure, and demo validity. Browser verification is still required for GPU shader compilation and interaction.
-
-Reference implementation API documentation: [Three.js](https://threejs.org/docs/).
+Run `npm test` for numerical checks and `python tests/check_viewer.py` against
+a local production preview for WebGL2 and software pixel checks.

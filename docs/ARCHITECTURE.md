@@ -1,10 +1,9 @@
 # Architecture and boundaries
 
 Afterimage is a local browser application built with React, TypeScript, Vite and
-Three.js. The first milestone is a usable monocular depth-to-surfel viewer with
-temporal fading. The next milestone is calibrated multi-view room tracking.
-Those are deliberately separate stages because inferred depth and measured room
-coordinates do not have the same guarantees.
+Three.js. One or two fixed cameras feed a shared viewer. Camera 1 defines the
+room coordinate system. Camera 2 contributes geometry after the automatic
+room-anchor solver accepts a consistent pose.
 
 ## Runtime components
 
@@ -15,10 +14,12 @@ coordinates do not have the same guarantees.
 | `src/vision/VisionPipeline.ts` | Frozen-frame capture, optional person pose/mask, one inference request in flight, pause/stop lifecycle. |
 | `src/vision/depth.worker.ts` | Loads the pinned depth model and runs ONNX inference away from the UI thread. |
 | `src/vision/normalization.ts` | Robust relative inverse-depth normalization and mask resizing. |
-| `src/core/projection.ts` | Pinhole projection, depth-edge filtering, sample confidence and approximate hip anchoring. |
-| `src/core/TemporalSplatMap.ts` | Bounded voxel memory, observation timestamps, decay pruning and point export. |
-| `src/scene/SplatScene.ts` | One WebGL2 scene, Gaussian footprints, sorting, orbit/follow view, skeleton and trajectory. |
-| `src/scene/SoftwareSplatScene.ts` | Reduced-density Canvas2D fallback over the same geometry; used only when WebGL initialization fails. |
+| `src/core/projection.ts` | Pinhole projection and pose anchoring using local depth. |
+| `src/core/RoomStability.ts` | Identifies fixed samples over time and excludes people from background learning. |
+| `src/core/surfaces.ts` | Retained room and current silhouette grids, triangles, two-view selection and point export. |
+| `src/calibration/roomAlignment.worker.ts` | Matches stationary image features, estimates relative pose and checks consistency. |
+| `src/scene/RoomScene.ts` | Owns the camera, controls, overlays, observed layers and renderer lifetime. |
+| `src/scene/SurfaceRenderer.ts` | Indexed WebGL2 geometry and a software rasterizer sharing color and topology. |
 | `src/core/demo.ts` | Explicitly synthetic geometry and motion, independent of camera/model availability. |
 | `calibration/room_capture.py` | Offline lens calibration, common-room pose and synchronized landmark triangulation. |
 
@@ -31,8 +32,8 @@ flowchart TD
     B --> D["Person pose and mask"]
     C --> E["Approximate 3D projection"]
     D --> E
-    E --> F["Temporal voxel memory"]
-    F --> G["Gaussian surfel viewer"]
+    E --> F["Fixed room and current person grids"]
+    F --> G["3D surface viewer"]
 ```
 
 Camera permission starts from a user action. The requested media stream contains
@@ -70,68 +71,22 @@ of view supplies an assumed focal length, and pixels are treated as square.
 There is no lens distortion correction in the monocular browser path and no
 camera-motion estimator. User-supplied FOV/height values do not make depth metric.
 
-MediaPipe world landmarks are hip-relative body estimates. The prototype obtains
-an approximate hip position from image landmarks and depth, then places the body
-landmarks around that anchor. The resulting trajectory is suitable for a visual
-prototype; it is not reliable room metrology. A multi-camera implementation should
-replace this anchor with a verified triangulated room position.
+MediaPipe image landmarks use depth from the same frame. The track starts
+at the midpoint of visible hips or shoulders. These estimates are for viewing
+movement, with no guarantee of metric accuracy.
 
-## Temporal representation
+## Temporal representation and output
 
-Each voxel keeps:
+Each camera has one bounded background grid. Repeated stable observations lock
+the depth of a ray. A person passing in front of the ray leaves the stored
+background intact. Current silhouettes replace the previous frame. A separate
+short path records movement. Pausing freezes the observation timestamp, so
+reframing or exporting while paused uses the same data.
 
-- Position and RGB color.
-- Gaussian footprint radius.
-- Heuristic confidence.
-- First observation time and most recent observation time.
-- A dynamic/person flag from the segmentation mask.
-
-Static and person samples have separate voxel identities. The app instantiates
-a map with a **70,000-cell capacity** and approximately **3.5 cm display-space
-voxel size**. Those centimeters refer to the approximate viewer scale; they are
-not measured physical spacing. Reobservations update existing samples; the
-bounded least-recently-used map evicts old entries when full.
-
-Opacity is proportional to confidence, a smooth birth fade and exponential
-last-seen decay:
-
-```text
-alpha = confidence × fadeIn(now − birth) × 2^(-(now − lastSeen) / halfLife)
-```
-
-Person samples use the motion half-life; all other samples use scene half-life.
-This avoids giving a fast-moving person the same long persistence as a static
-wall. The flag is segmentation-based, not general optical-flow detection: a
-moving chair, pet, screen or shadow may be retained as scene geometry.
-
-Pause stops observation ingestion, while shader aging continues. The app prunes
-negligibly visible cells. Switching source, resetting, or changing projection
-settings clears history to prevent incompatible coordinate assumptions from
-being mixed. Track trails reset after a large discontinuity instead of connecting
-unrelated positions across a jump.
-
-All browser timestamps use monotonic seconds from `performance.now()`. A clock
-from another device cannot be compared directly without an explicit offset/drift
-model. Exported sample ages are relative to export time.
-
-## Rendering and output
-
-The main visualization needs WebGL because orbitable depth, dense colored samples
-and per-sample temporal opacity are the purpose of the tool. A 2D chart or SVG
-would not provide the same spatial interaction at this density. The UI controls,
-status, metrics and help remain ordinary accessible HTML.
-
-A single Three.js renderer owns one perspective camera, one scene and one RAF
-loop. Typed arrays and reusable GPU attributes store the point data. Pixel ratio
-is capped to limit GPU load. Every point is drawn with a soft Gaussian footprint;
-depth-based ordering supports ordinary alpha compositing. Sorting is throttled,
-so rapid orbiting can expose transient ordering artifacts.
-
-The representation is **Gaussian surfels**, not optimized 3DGS. It lacks learned
-anisotropic covariance, view-dependent spherical-harmonic appearance,
-photometric optimization, multi-view densification and consistent hidden-surface
-reconstruction. This distinction is relevant when selecting a next-stage capture
-pipeline or importing an export into another tool.
+The viewer renders indexed surface meshes with a point overlay. See
+[ENGINE.md](ENGINE.md) for the rendering contract. The standalone temporal
+voxel cache remains available for experiments and its numerical tests run
+independently of this viewer.
 
 PLY export serializes visible colored point samples and supporting attributes.
 It is not a closed mesh, a print-ready object, a saved video, or a standard trained
@@ -180,7 +135,7 @@ they do not supply unseen geometry or a consistent metric depth map by themselve
 
 ## Verification and remaining evidence
 
-The TypeScript suite has 14 tests covering temporal map behavior, geometry,
+The TypeScript suite covers temporal map behavior, geometry,
 point export and depth normalization. The Python suite has 12 tests covering
 calibration transforms, metric triangulation, distortion and rejection gates.
 The synthetic four-camera CLI fixture reconstructs its expected known points.

@@ -45,7 +45,7 @@ export function backprojectCalibrated(u: number, v: number, depth: number, width
 }
 
 export function projectFrame(frame: DepthFrame, settings: CaptureSettings, camera?: CameraCalibration, classify?: (index: number) => { depth: number; dynamic: boolean; fixed?: boolean } | undefined): { samples: SplatSample[]; track?: TrackState } {
-  const { width, height, depth, rgba, mask, pose } = frame;
+  const { width, height, depth, rgba, mask } = frame;
   if (!width || !height || depth.length !== width * height || rgba.length !== width * height * 4 || (mask && mask.length !== width * height)) throw new Error('Depth frame dimensions do not match its buffers.');
   const samples: SplatSample[] = [];
   const stride = Math.max(1, Math.floor(settings.stride));
@@ -80,36 +80,37 @@ export function projectFrame(frame: DepthFrame, settings: CaptureSettings, camer
     }
   }
 
-  let track: TrackState | undefined;
-  if (pose && pose.imageLandmarks.length >= 25 && pose.confidence >= 0.35) {
-    const left = pose.imageLandmarks[23], right = pose.imageLandmarks[24];
-    const visibility = Math.min(left.visibility ?? 1, right.visibility ?? 1);
-    const u = (left.x + right.x) * 0.5, v = (left.y + right.y) * 0.5;
-    if (visibility >= 0.35 && u >= 0 && u <= 1 && v >= 0 && v <= 1) {
-      const px = clamp(Math.round(u * width - 0.5), 0, width - 1), py = clamp(Math.round(v * height - 0.5), 0, height - 1);
-      const patch: number[] = [];
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-        const ix = clamp(px + dx, 0, width - 1), iy = clamp(py + dy, 0, height - 1);
-        const value = depth[iy * width + ix];
-        if (Number.isFinite(value)) patch.push(value);
-      }
-      if (patch.length) {
-        patch.sort((a, b) => a - b);
-        const distance = distanceAt(patch[Math.floor(patch.length / 2)]);
-        const position = positionAt(u * width - 0.5, v * height - 0.5, distance);
-        const joints = pose.worldLandmarks.length >= 33 ? pose.worldLandmarks.map(p => {
-          const [x, y, z] = camera ? transformDirection(camera.worldFromCamera, p.x, p.y, p.z) : [p.x, -p.y, -p.z];
-          return [position[0] + x, position[1] + y, position[2] + z] as Vec3;
-        }) : pose.imageLandmarks.map(p => {
-          const x = clamp(Math.round(p.x * width - 0.5), 0, width - 1), y = clamp(Math.round(p.y * height - 0.5), 0, height - 1);
-          const sampled = depth[y * width + x];
-          return positionAt(p.x * width - 0.5, p.y * height - 0.5, Number.isFinite(sampled) ? distanceAt(sampled) : distance);
-        });
-        if (position.every(Number.isFinite) && joints.every(joint => joint.every(Number.isFinite))) {
-          track = { position, confidence: Math.min(pose.confidence, visibility), timestamp: frame.timestamp, joints };
-        }
-      }
+  return { samples, track: trackPose(frame, positionAt, distanceAt) };
+}
+
+/** Reproject the pose into the same relative scale as the depth surface. Raw
+ * hip-relative world landmarks are metric and can dwarf the entire inferred room. */
+export function trackPose(frame: DepthFrame, positionAt: (u: number, v: number, d: number) => Vec3,
+  distanceAt: (value: number) => number): TrackState | undefined {
+  const { width, height, depth, pose, mask } = frame;
+  if (!pose || pose.confidence < .35 || pose.imageLandmarks.length < 25) return;
+  const landmarks = pose.imageLandmarks;
+  const visible = landmarks.map(p => (p.visibility ?? 1) >= .35 && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1);
+  // A seated person often has both hips outside a laptop webcam's view.
+  const pair = [23,11].find(i => visible[i] && visible[i+1]);
+  if (pair === undefined) return;
+  function sample(x: number, y: number) {
+    const px = Math.round(x*width-.5), py = Math.round(y*height-.5);
+    const patch: number[] = [];
+    for (let dy=-2; dy<=2; dy++) for (let dx=-2; dx<=2; dx++) {
+      const i = clamp(py+dy,0,height-1)*width+clamp(px+dx,0,width-1);
+      if (Number.isFinite(depth[i]) && (!mask || mask[i] >= .55)) patch.push(depth[i]);
     }
+    if (!patch.length) return;
+    patch.sort((a,b) => a-b);
+    return distanceAt(patch[Math.floor(patch.length/2)]);
   }
-  return { samples, track };
+  const a = landmarks[pair], b = landmarks[pair+1];
+  const x = (a.x+b.x)/2, y = (a.y+b.y)/2;
+  const distance = sample(x,y) ?? sample(a.x,a.y) ?? sample(b.x,b.y);
+  if (!distance) return;
+  const position = positionAt(x*width-.5,y*height-.5,distance);
+  const joints = landmarks.map(p => positionAt(p.x*width-.5,p.y*height-.5,sample(p.x,p.y) ?? distance));
+  if (!position.every(Number.isFinite) || !joints.every(point => point.every(Number.isFinite))) return;
+  return { position, joints, visible, timestamp: frame.timestamp, confidence: pose.confidence };
 }

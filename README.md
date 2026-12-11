@@ -1,19 +1,18 @@
 # Afterimage — live spatial capture prototype
 
-Turn one or two webcam views into a live, estimated 3D surface. Fresh observations fade
-in, old observations fade out, and a person can be followed in the 3D viewer.
-The included synthetic demo lets you explore the interface before using a camera.
+Turn one or two fixed webcam views into an estimated 3D room. The viewer
+learns stationary surfaces, highlights the current person in mint, and traces
+their recent path. The synthetic demo needs no camera access. Webcam mode uses
+only observed data and can leave gaps where the cameras cannot see.
 
-**This is a working prototype of temporal Gaussian surfels from inferred depth.**
-It is not a trained 3D Gaussian Splatting radiance field, an accurate room scanner,
-or a finished four-camera capture system. One ordinary webcam cannot directly
-measure absolute depth or observe surfaces hidden behind you.
+Scale is approximate. The viewer follows one person at a time and exports a
+colored point cloud.
 
 ## Run on your computer
 
 Use a desktop or laptop with **Node.js 22.12 or newer** and a current version of
-Chrome. WebGL2 accelerates the viewer; a reduced-density software preview is available
-when WebGL2 cannot start. WebGPU with hardware acceleration is recommended for depth inference. A CPU/WASM mode is available, but it can be much
+Chrome. WebGL2 accelerates the viewer; a software preview is available
+when WebGL2 cannot start or loses its context. WebGPU with hardware acceleration is recommended for depth inference. A CPU/WASM mode is available, but it can be much
 slower. No paid API key is required.
 
 1. Extract the entire project folder. Choose **Download source** in the hosted app to get the ZIP.
@@ -45,23 +44,14 @@ requested only after you choose **Start webcam**.
 
 ### Explore the demo
 
-The first screen shows a **synthetic** person moving in a synthetic room. It uses
-the real temporal map and splat renderer, but neither the scene nor its motion is
-a webcam measurement. No camera permission is needed for Demo.
+The demo shows a **synthetic** person walking in a furnished room. It uses the
+same surface renderer as the live view. Its geometry and walk are generated in code.
 
-- Drag the scene to orbit. Scroll, pinch, or use the zoom buttons.
-- Choose **Front** or **Top** to understand the depth and trajectory.
-- Use **Fit scene** to center visible points after zooming or panning. The floor
-  and forward arrow help you stay oriented. **Reduce trails** fades moving-person
-  points faster in the viewer without changing exports.
-- At **Color by**, try **Original color** or **Recency**. Both modes preserve the same
-  opacity and geometry as the original RGB view.
-- Pause observations to watch stored surfaces fade.
-- Increase **Scene half-life** to keep room observations visible longer.
-- Increase **Motion half-life** to leave longer afterimages of the person.
-- Enable **Follow person**, **Skeleton**, or **Movement trail**.
-- Use the framing button to restore the orbit view without clearing observations.
-  Use **Reset scene** to clear history too.
+- Drag to orbit. Scroll, pinch, or use the zoom buttons. **Fit scene** restores the selected angle.
+- Choose **Top** for a floor plan or **Front** for a straight view.
+- Pause to freeze both the room and the person while exploring the scene.
+- Switch on **Skeleton**, **Follow person**, or **Person only**. The movement trail is separate from the body.
+- Use **Reset scene** to clear learned surfaces and the trail. The demo restarts its walk.
 
 ### Start the webcam
 
@@ -76,7 +66,7 @@ until you allow camera access. Stop a camera before changing its input.
    model storage must be available.
 4. Keep the camera fixed. Stand where the camera can see your body; enough light,
    a sharp image and a clear view of your torso help tracking.
-5. Use **RGB / Depth** to compare the input with the estimated relative depth.
+5. Webcam mode starts in **Front**, aligned with Camera 1. Drag or select **Orbit** to inspect the 3D shape. For diagnostics, expand a camera preview to compare **RGB / Depth**.
 6. Try **Follow person**, then move sideways and toward or away from the camera.
 
 ### Combine two cameras
@@ -92,8 +82,9 @@ until you allow camera access. Stop a camera before changing its input.
    camera after alignment, choose **Retry room alignment**.
 
 Afterimage estimates relative camera pose from matching fixed image features
-and inferred depth. It retains stationary surfaces and lets moving observations
-fade, so someone walking past the furniture does not erase the room behind them.
+and inferred depth. Each feed contributes its own stationary surface. To avoid duplicate bodies from
+different exposure times, the app uses a single current silhouette, preferring
+Camera 1 when both cameras detect a person.
 The floor height and absolute scale are estimates. Use **Reset scene** to rebuild
 the background after moving furniture. Two feeds can lower the depth update rate.
 
@@ -111,24 +102,24 @@ a smooth viewer does not mean the depth model is processing 30 frames per second
 
 | Control | Effect |
 | --- | --- |
-| Scene half-life | Time for an unobserved sample to fade in the demo. In live capture, learned room surfaces stay visible. |
-| Motion half-life | The equivalent decay time for person-mask samples. Short values reduce ghosting. |
-| Fade in | How quickly a newly created sample becomes visible. |
-| Color by | Original uses captured RGB. Depth uses estimated distance along the capture camera's forward axis, even while orbiting. Recency maps the time since a sample was last seen over three half-lives for that sample's class. |
-| Person only | Keeps samples inside the detected person mask. Requires working person segmentation. |
-| Follow person | Moves the viewer's focus with the estimated hip position; it does not physically move a camera. |
-| Skeleton | Shows approximate body landmarks when pose detection succeeds. |
-| Movement trail | Shows recent estimated ground-projected positions. |
-| Splat size | Changes the visible footprint of samples without changing their inferred positions. |
-| Near / Far | Defines the approximate display range of relative depth. It is not a measurement calibration. |
-| Field of view / Height | Sets the assumed stationary camera geometry for projection. |
-| Export .ply | Downloads the currently visible point samples, colors and supporting attributes. |
+| Room & person | Blue represents room samples, mint represents the current person mask. |
+| Original color | Surface colors come from the camera or synthetic fixture. |
+| Depth | Estimated distance along Camera 1’s forward axis from near to far. |
+| Recency | Time since the last observation, from fresh to three seconds old. |
+| Camera guides | Shows estimated camera positions in the 3D view when they fit. Choose Top to see the cameras clearly. |
+| Floor grid | Toggles the reference grid in Orbit and Top. |
+| Person only | Isolates the detected person mask. Turning it off restores the room. |
+| Follow person | Moves the virtual camera with the track. |
+| Skeleton | Connects visible body landmarks when a pose is available. |
+| Movement trail | Shows recent estimated positions on the ground. |
+| Point size | Controls the sample dots over the continuous surfaces. Zero hides dots on connected surfaces. |
+| Near / Far | Defines how relative inverse depth maps to the approximate display range. |
+| Field of view / Height | Sets the assumed fixed-camera geometry. |
+| Export PLY | Downloads current samples with source colors, approximate coordinates, age and person flags. |
 
-Changing geometry or person-only settings clears the existing reconstruction to
-avoid mixing samples produced with different assumptions. Pausing stops new
-observations while stored observations continue to age. Backgrounding the page
-pauses observations; resume when you return. Reduced-motion preferences start
-the demo paused.
+Changing camera geometry restarts background learning. Backgrounding the page
+pauses capture. Resume when you return. Reduced-motion preferences start the
+demo paused with its first frame visible.
 
 ## How it works
 
@@ -138,13 +129,10 @@ Pose Landmarker**. RGB, depth and pose refer to the same frozen image. A worker
 runs depth inference with one frame in flight so old frames cannot build up in
 an unbounded processing queue.
 
-Depth samples are projected through an assumed pinhole camera into a bounded
-temporal voxel map. Each stored sample has a position, color, size, birth time,
-last-seen time and heuristic confidence. A Three.js shader draws soft Gaussian
-footprints and changes their opacity and recency color continuously between
-inference updates. WebGL and the software preview share the color ramps and
-perspective presets. Depth colors follow the capture camera, and the floor grid
-and source camera guide show the coordinate frame used by the reconstruction.
+Afterimage backprojects the depth image into a grid of 3D vertices. Adjacent
+samples form triangles where depth and mask boundaries allow it. Camera frames
+replace the current person while learned room samples survive occlusion. Both
+WebGL2 and Canvas2D draw these same surfaces.
 See [the architecture](docs/ARCHITECTURE.md) and
 [the engine contract](docs/ENGINE.md) for the exact model.
 
@@ -157,8 +145,8 @@ See [the architecture](docs/ARCHITECTURE.md) and
   geometry, not a recovered back view.
 - This version assumes the physical camera remains stationary. Moving it creates
   inconsistent world coordinates; there is no visual SLAM or camera pose tracking.
-- Person landmarks are estimates. MediaPipe's world landmarks have their origin
-  at the hips, so the prototype anchors them using inferred image depth.
+- Person landmarks are estimates. The viewer projects image landmarks using
+  estimated local depth and anchors the track at the hips or visible shoulders.
 - A person mask separates people from the scene. Other moving objects are not
   automatically tracked as dynamic objects and may leave longer trails.
 - No photometric optimization, learned Gaussian covariance, spherical harmonics,
@@ -203,6 +191,10 @@ npm run preview
 
 The TypeScript suite covers projection, temporal memory, export structure,
 synthetic demo behavior, depth normalization, and two-camera calibration.
+An optional visual regression check uses Python Playwright, Pillow and Chromium.
+With the preview running, run `python tests/check_viewer.py` to check real pixels
+on both renderer paths. The script also accepts an alternate local URL.
+
 The Python toolkit contains **12 tests** for coordinate transforms, metric
 triangulation, distortion and invalid-observation rejection:
 

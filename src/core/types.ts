@@ -28,7 +28,7 @@ export interface CaptureSettings {
   stride: number; personOnly: boolean;
 }
 export interface FadeSettings { halfLife: number; motionHalfLife: number; fadeIn: number; splatSize: number; }
-export interface TrackState { position: Vec3; confidence: number; timestamp: number; joints?: Vec3[]; }
+export interface TrackState { position: Vec3; confidence: number; timestamp: number; joints?: Vec3[]; visible?: boolean[]; }
 export interface CameraCalibration {
   id: string; width: number; height: number;
   intrinsics: { fx: number; fy: number; cx: number; cy: number };

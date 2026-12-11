@@ -86,11 +86,11 @@ test('PLY is a point-cloud snapshot with valid vertex count and age properties',
 
 test('demo is deterministic, contains finite surface geometry, and moves its tracked subject', () => {
   const a = sampleDemo(1), b = sampleDemo(2);
-  assert.ok(a.samples.length > 5000);
-  assert.ok(a.samples.some(s => s.dynamic)); assert.ok(a.samples.some(s => !s.dynamic));
+  assert.ok(a.surfaces[0].points.length > 5000);
+  assert.ok(a.surfaces.some(s => s.person)); assert.ok(a.surfaces.some(s => !s.person));
   assert.notEqual(a.track.position[0], b.track.position[0]);
   assert.equal(a.track.joints?.length, 33);
-  assert.ok(a.samples.every(s => s.position.every(Number.isFinite)));
+  assert.ok(a.surfaces.every(s => s.positions.every(Number.isFinite)));
   assert.deepEqual(a.track, sampleDemo(1).track);
 });
 

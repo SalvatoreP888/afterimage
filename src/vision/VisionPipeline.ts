@@ -207,7 +207,7 @@ export class VisionPipeline {
     try {
       context.drawImage(video, 0, 0, width, height);
       const rgba = context.getImageData(0, 0, width, height).data;
-      // The worker gets a copy; the original synchronized RGB remains for splat colors.
+      // The worker gets a copy; the original synchronized RGB remains for surface colors.
       const workerPixels = new Uint8ClampedArray(rgba);
       const id = ++this.requestId;
       const inferred = new Promise<WorkerFrame>((resolve, reject) => { this.pendingFrame = { id, resolve, reject }; });
