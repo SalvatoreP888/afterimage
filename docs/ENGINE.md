@@ -9,6 +9,11 @@ at the assumed height, looking along −Z. Its distance mapping is
 
 `distance = 1 / (1/far + inverseDepth * (1/near - 1/far))`.
 
+While matching, a frozen RGB sample up to 576 × 432 supplies ORB keypoints.
+The worker maps those features back to depth pixel centers for motion checks,
+person exclusion and pose estimation. It counts at most one match per 3 × 3
+region in the first depth grid.
+
 The automatic alignment worker estimates Camera 2’s relative position, focal
 length and inverse-depth mapping from shared stationary features. It requires
 two consistent poses. The cameras have independent clocks for exposure and
@@ -17,6 +22,12 @@ The geometry is approximate and unobserved areas can have holes.
 
 ## Observations
 
+- Each camera can render and export its own local 3D reconstruction. Before
+  alignment, Orbit and Top show both local scans on a common grid using a
+  fixed display offset. This provisional layout cannot be exported. Front
+  displays each camera in its own pane. A second projection of
+  Camera 2 in Camera 1's coordinates becomes available after alignment.
+  Switching views keeps capture and the background estimates running.
 - Each camera owns a background grid and a per-ray stability classifier. At
   least five matching observations over at least 1.5 seconds confirm a ray.
   A mask value above 0.18 interrupts background learning. Confirmed depth

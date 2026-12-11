@@ -77,9 +77,22 @@ until you allow camera access. Stop a camera before changing its input.
 2. Keep both cameras fixed and pointed at an overlapping area with visible
    details at different depths, such as door frames, shelves, or furniture.
    Afterimage automatically compares stable features across both camera feeds.
-3. **Room alignment** shows whether the views have combined. If it keeps looking
-   for anchors, improve the lighting or overlap and try again. If you move a
-   camera after alignment, choose **Retry room alignment**.
+3. **Both** starts in **Orbit**. While **Unaligned scans** is visible, Orbit
+   and Top place both reconstructions on the same grid with a temporary gap.
+   Their relative positions are unknown. Front shows each view head-on.
+   **Two cameras combined** means the app has estimated their relative positions.
+   If the shared point count stays low, improve lighting or overlap. After
+   moving a camera, choose **Retry room alignment**.
+4. Choose **Camera 1** or **Camera 2** to inspect and export one view while both
+   continue capturing. Use **Both** to return. Until alignment succeeds, select
+   one camera before exporting. **Swap camera inputs** reopens the webcams in
+   reverse order and starts a new alignment. The input menus also work live.
+
+The number beside each camera preview is its depth update rate in Hz. If a
+camera stops sending frames, the other view stays available. **Copy camera status**
+copies local troubleshooting details without images or device identifiers. For a muted or
+unavailable input, check camera permissions and close other apps using it.
+If a WebGPU model fails before its first frame, that camera retries on CPU.
 
 Afterimage estimates relative camera pose from matching fixed image features
 and inferred depth. Each feed contributes its own stationary surface. To avoid duplicate bodies from
@@ -193,7 +206,9 @@ The TypeScript suite covers projection, temporal memory, export structure,
 synthetic demo behavior, depth normalization, and two-camera calibration.
 An optional visual regression check uses Python Playwright, Pillow and Chromium.
 With the preview running, run `python tests/check_viewer.py` to check real pixels
-on both renderer paths. The script also accepts an alternate local URL.
+on both renderer paths. Run `python tests/check_cameras.py` to test two simulated
+webcams, input switching, automatic alignment and export. Both scripts accept
+an alternate local URL.
 
 The Python toolkit contains **12 tests** for coordinate transforms, metric
 triangulation, distortion and invalid-observation rejection:

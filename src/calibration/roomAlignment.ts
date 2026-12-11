@@ -4,7 +4,7 @@ import type { CalibrationPair } from './board';
 import { loadOpenCV } from './solve';
 
 export interface RoomSettings { near: number; far: number; horizontalFov: number; cameraHeight: number }
-export type RoomFrame = Pick<DepthFrame, 'width' | 'height' | 'rgba' | 'depth' | 'mask'>;
+export type RoomFrame = Pick<DepthFrame, 'width' | 'height' | 'rgba' | 'detail' | 'depth' | 'mask'>;
 export type RoomRequest = { frames: [RoomFrame, RoomFrame]; settings: RoomSettings };
 export type RoomResult = { cameras: CalibrationPair; anchors: number } | { message: string };
 type CV = Awaited<ReturnType<typeof loadOpenCV>>['cv'];
@@ -42,16 +42,20 @@ function depthCurve(values: [number, number][]): [number, number] | undefined {
 }
 
 export function solveRoomPose(cv: CV, anchors: RoomAnchor[], frames: RoomRequest['frames'], settings: RoomSettings): RoomResult {
-  const waiting = { message: 'Looking for shared room details at different depths. Keep both cameras still and pointed at the same area.' };
-  if (anchors.length < 18) return waiting;
+  const waiting = { message: `${anchors.length} shared points found. Keep both cameras still while checking the fit.` };
+  if (anchors.length < 18) return { message: `${anchors.length} of 18 shared points found. Aim both cameras at the same shelves, furniture or door frames.` };
   const first = cameraFor(frames[0], settings, 'cam-1'), second = cameraFor(frames[1], settings, 'cam-2');
   const { fx, fy, cx, cy } = first.intrinsics;
-  if (![first, second].every((camera, i) => hasCoverage(anchors.map(a => i === 0 ? a.first : a.second), camera.width, camera.height))) return waiting;
+  if (![first, second].every((camera, i) => hasCoverage(anchors.map(a => i === 0 ? a.first : a.second), camera.width, camera.height))) {
+    return { message: `${anchors.length} shared points are clustered together. Include more of the same room in both views.` };
+  }
   const points = anchors.map(({ first: [x, y], firstDepth }): Vec3 => {
     const z = depthToDistance(firstDepth, settings.near, settings.far);
     return [(x - cx) * z / fx, (y - cy) * z / fy, z];
   });
-  if (Math.max(...points.map(p => p[2])) - Math.min(...points.map(p => p[2])) < 0.18) return waiting;
+  if (Math.max(...points.map(p => p[2])) - Math.min(...points.map(p => p[2])) < 0.18) {
+    return { message: 'Shared points are at one depth. Include nearby furniture and the far wall in both views.' };
+  }
   const k = second.intrinsics;
   const object = cv.matFromArray(anchors.length, 1, cv.CV_32FC3, points.flat());
   const image = cv.matFromArray(anchors.length, 1, cv.CV_32FC2, anchors.flatMap(a => a.second));

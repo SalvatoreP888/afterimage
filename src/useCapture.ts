@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { depthToDistance } from './core/projection';
 import { sampleDemo } from './core/demo';
-import { CameraSurface, combineViews, exportSurfacePLY, type Observation, type SceneData } from './core/surfaces';
+import { CameraSurface, combineViews, exportSurfacePLY, previewViews, type Observation, type SceneData } from './core/surfaces';
 import { RoomScene } from './scene/RoomScene';
 import { clamp01, DEPTH_PREVIEW_COLORS } from './scene/visualization';
 import type { CameraCalibration, CaptureSettings, DepthFrame, TrackState } from './core/types';
@@ -9,7 +9,7 @@ import { VisionPipeline } from './vision/VisionPipeline';
 
 export type Source = 'demo' | 'webcam';
 export type CapturePhase = 'off' | 'requesting' | 'loading' | 'running' | 'error';
-export interface CaptureStatus { phase: CapturePhase; message: string; progress?: number; backend?: string; deviceId?: string; }
+export interface CaptureStatus { phase: CapturePhase; message: string; progress?: number; backend?: string; deviceId?: string; muted?: boolean; }
 export interface Metrics { points: number; renderFps: number; inferenceMs: number; captureFps: number; track?: TrackState; }
 const nowSeconds = () => performance.now() / 1000;
 
@@ -17,41 +17,47 @@ interface CaptureOptions {
   initialSource: Source;
   refreshDevices: () => Promise<void>;
   getCalibration?: () => CameraCalibration | undefined;
-  onFrame?: (frame: DepthFrame) => void;
+  matching: () => boolean;
+  onFrame?: (frame: DepthFrame, local: Observation) => void;
 }
 
-export function useCapture(capture: CaptureSettings, { initialSource, refreshDevices, getCalibration, onFrame }: CaptureOptions) {
+export function useCapture(capture: CaptureSettings, { initialSource, refreshDevices, getCalibration, matching, onFrame }: CaptureOptions) {
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<RoomScene | null>(null);
   const cameras = useRef(new Map<string, CameraSurface>());
   const views = useRef(new Map<string, Observation>());
+  const sceneMode = useRef<'single' | 'preview' | 'combined'>('single');
+  const secondLocal = useRef<Observation | undefined>(undefined);
   const data = useRef<SceneData | undefined>(undefined);
   const demoTime = useRef(0);
   const latestFrame = useRef<DepthFrame | undefined>(undefined);
+  const alignmentFrame = useRef<DepthFrame | undefined>(undefined);
   const pipelineRef = useRef<VisionPipeline | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const generation = useRef(0);
-  const settingsRef = useRef({ capture, getCalibration, onFrame });
-  settingsRef.current = { capture, getCalibration, onFrame };
+  const settingsRef = useRef({ capture, getCalibration, matching, onFrame });
+  settingsRef.current = { capture, getCalibration, matching, onFrame };
   const sourceRef = useRef(initialSource);
   const pausedRef = useRef(false);
   const counters = useRef({ inferenceMs: 0, captureFps: 0, previousFrame: 0 });
   const [source, setSourceState] = useState(initialSource);
   const [paused, setPausedState] = useState(false);
+  const [stalled, setStalled] = useState(false);
   const [status, setStatus] = useState<CaptureStatus>({ phase: 'off', message: 'Waiting for webcam' });
   const [sceneError, setSceneError] = useState('');
   const [rendererMode, setRendererMode] = useState<'gpu' | 'software'>('gpu');
   const [metrics, setMetrics] = useState<Metrics>({ points: 0, renderFps: 0, inferenceMs: 0, captureFps: 0 });
   const requesting = status.phase === 'requesting';
   const loading = requesting || status.phase === 'loading';
-  const live = status.phase === 'running';
-  const activity = { cameraActive: loading || live, live, loading, requesting };
+  const live = status.phase === 'running' && !stalled && !status.muted;
+  const activity = { cameraActive: loading || status.phase === 'running', live, loading, requesting, stalled: stalled || !!status.muted };
 
   const clearScene = useCallback(() => {
     cameras.current.clear();
     views.current.clear();
+    secondLocal.current = undefined;
     demoTime.current = 0;
     data.current = undefined;
     sceneRef.current?.clear();
@@ -61,17 +67,22 @@ export function useCapture(capture: CaptureSettings, { initialSource, refreshDev
   const releaseCamera = useCallback(() => {
     generation.current += 1;
     latestFrame.current = undefined;
+    alignmentFrame.current = undefined;
     void pipelineRef.current?.dispose();
     pipelineRef.current = null;
-    if (streamRef.current) for (const track of streamRef.current.getTracks()) { track.onended = null; track.stop(); }
+    if (streamRef.current) for (const track of streamRef.current.getTracks()) {
+      track.onended = track.onmute = track.onunmute = null;
+      track.stop();
+    }
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
     counters.current = { inferenceMs: 0, captureFps: 0, previousFrame: 0 };
+    setStalled(false);
   }, []);
 
   const stopCamera = useCallback(() => {
     releaseCamera(); setStatus({ phase: 'off', message: 'Camera is off' });
-    if (stageRef.current) clearScene();
+    clearScene();
   }, [releaseCamera, clearScene]);
 
   const setSource = useCallback((next: Source) => {
@@ -80,39 +91,64 @@ export function useCapture(capture: CaptureSettings, { initialSource, refreshDev
   }, [stopCamera]);
 
   const setPaused = useCallback((next: boolean) => {
+    if (!next && pausedRef.current) {
+      counters.current.previousFrame = latestFrame.current ? nowSeconds() : 0;
+      counters.current.captureFps = 0;
+    }
     pausedRef.current = next; setPausedState(next); pipelineRef.current?.setPaused(next);
   }, []);
 
+  const refreshScene = useCallback(() => {
+    if (sourceRef.current !== 'webcam') return;
+    const first = views.current.get('cam-1');
+    const settings = settingsRef.current.capture;
+    data.current = sceneMode.current === 'preview' && first && secondLocal.current
+      ? previewViews(first, secondLocal.current, settings)
+      : combineViews(views.current, settings.personOnly, sceneMode.current === 'combined');
+    if (!stageRef.current?.hidden) sceneRef.current?.update(data.current);
+  }, []);
+
+  const selectScene = useCallback((mode: 'single' | 'preview' | 'combined') => {
+    sceneMode.current = mode;
+    refreshScene();
+  }, [refreshScene]);
+
+  const setSecondLocal = useCallback((local?: Observation) => {
+    secondLocal.current = local;
+    if (sceneMode.current === 'preview') refreshScene();
+  }, [refreshScene]);
+
   const ingestFrame = useCallback((frame: DepthFrame, camera?: CameraCalibration) => {
-    if (pausedRef.current || sourceRef.current !== 'webcam') return;
+    if (sourceRef.current !== 'webcam') return;
     const id = camera?.id ?? 'cam-1';
     let surface = cameras.current.get(id);
     if (!surface) cameras.current.set(id, surface = new CameraSurface());
     const settings = settingsRef.current.capture;
-    views.current.set(id, surface.update(frame, settings, camera));
-    data.current = combineViews(views.current, settings.personOnly);
-    sceneRef.current?.update(data.current);
-  }, []);
+    const local = surface.update(frame, settings, camera);
+    views.current.set(id, local);
+    if (id === 'cam-1' || sceneMode.current === 'combined') refreshScene();
+    return local;
+  }, [refreshScene]);
 
-  useEffect(() => {
-    if (!views.current.size) return;
-    data.current = combineViews(views.current, capture.personOnly);
-    sceneRef.current?.update(data.current);
-  }, [capture.personOnly]);
+  useEffect(refreshScene, [capture.personOnly, refreshScene]);
 
   const dropSecondView = useCallback(() => {
     cameras.current.delete('cam-2');
     if (!views.current.delete('cam-2')) return;
-    data.current = combineViews(views.current, settingsRef.current.capture.personOnly);
-    sceneRef.current?.update(data.current);
-  }, []);
+    refreshScene();
+  }, [refreshScene]);
 
   const receiveFrame = useCallback((frame: DepthFrame) => {
     if (pausedRef.current || sourceRef.current !== 'webcam') return;
-    const { capture, getCalibration, onFrame } = settingsRef.current;
+    const { capture, getCalibration, matching, onFrame } = settingsRef.current;
     latestFrame.current = frame;
-    if (onFrame) onFrame(frame);
-    else ingestFrame(frame, getCalibration?.());
+    if (!matching()) alignmentFrame.current = undefined;
+    else if (frame.detail || !alignmentFrame.current || frame.timestamp - alignmentFrame.current.timestamp >= .4) {
+      alignmentFrame.current = frame;
+    }
+    const local = ingestFrame(frame, getCalibration?.());
+    if (local) onFrame?.(frame, local);
+    setStalled(false);
     const c = counters.current;
     const received = nowSeconds();
     if (c.previousFrame > 0) c.captureFps = c.captureFps ? c.captureFps * .7 + (1 / Math.max(.001, received - c.previousFrame)) * .3 : 1 / Math.max(.001, received - c.previousFrame);
@@ -149,7 +185,12 @@ export function useCapture(capture: CaptureSettings, { initialSource, refreshDev
       if (ticket !== generation.current) { stream.getTracks().forEach(t => t.stop()); return; }
       streamRef.current = stream;
       const tracks = stream.getVideoTracks();
+      setStatus({ phase: 'loading', message: 'Waiting for camera video…', deviceId: tracks[0]?.getSettings().deviceId || deviceId,
+        muted: tracks[0]?.muted });
       for (const track of tracks) {
+        track.onmute = track.onunmute = () => {
+          if (ticket === generation.current) setStatus(previous => ({ ...previous, muted: track.muted }));
+        };
         track.onended = () => {
           if (ticket !== generation.current) return;
           stopCamera();
@@ -163,18 +204,50 @@ export function useCapture(capture: CaptureSettings, { initialSource, refreshDev
       video.srcObject = stream;
       await video.play();
       if (ticket !== generation.current) return;
-      setStatus({ phase: 'loading', message: 'Loading depth model…', deviceId: tracks[0]?.getSettings().deviceId || deviceId });
+      let backend = device;
+      let trackingWarning: string | undefined;
+      // If a second WebGPU session fails, keep both camera streams open and
+      // retry only the failing depth model on the CPU.
+      const recover = (error: Error) => {
+        if (ticket !== generation.current) return;
+        if (backend === 'webgpu' && !latestFrame.current) {
+          backend = 'wasm';
+          setStatus(previous => ({ ...previous, message: 'WebGPU unavailable. Trying CPU depth…' }));
+          void startInference();
+          return;
+        }
+        stopCamera();
+        setStatus({ phase: 'error', message: error.message });
+      };
       const pipeline = new VisionPipeline({
-        onFrame: frame => { if (ticket === generation.current) { receiveFrame(frame); setStatus(previous => previous.phase === 'running' ? previous : { ...previous, phase: 'running', message: 'Live depth estimation', backend: frame.backend }); } },
+        // The alignment worker polls every 800 ms. Avoid reading a larger
+        // image back from the GPU for every depth inference.
+        matching: () => settingsRef.current.matching() &&
+          (!alignmentFrame.current || nowSeconds() - alignmentFrame.current.timestamp >= .4),
+        onFrame: frame => {
+          if (ticket !== generation.current) return;
+          receiveFrame(frame);
+          setStatus(previous => previous.phase === 'running' ? previous : {
+            ...previous, phase: 'running', message: trackingWarning ?? 'Live depth estimation', backend: frame.backend,
+          });
+        },
         onStatus: update => {
           if (ticket !== generation.current) return;
-          setStatus(previous => ({ ...previous, phase: update.phase === 'running' || update.phase === 'ready' ? 'running' : previous.phase === 'running' ? 'running' : 'loading', message: update.message, progress: update.progress, backend: update.backend || previous.backend }));
+          if (update.phase === 'warning') trackingWarning = update.message;
+          setStatus(previous => ({ ...previous, message: update.phase === 'ready' ? 'Waiting for the first depth frame…' : update.message,
+            progress: update.progress, backend: update.backend || previous.backend }));
         },
-        onError: error => { if (ticket === generation.current) { stopCamera(); setStatus({ phase: 'error', message: error.message }); } },
+        onError: recover,
       });
       pipelineRef.current = pipeline;
-      await pipeline.start(video, { device });
-      if (ticket === generation.current) pipeline.setPaused(pausedRef.current);
+      const startInference = async () => {
+        try {
+          trackingWarning = undefined;
+          await pipeline.start(video, { device: backend });
+          if (ticket === generation.current) pipeline.setPaused(pausedRef.current);
+        } catch (error) { recover(error as Error); }
+      };
+      await startInference();
     } catch (error) {
       if (ticket !== generation.current) return;
       releaseCamera();
@@ -191,9 +264,10 @@ export function useCapture(capture: CaptureSettings, { initialSource, refreshDev
     }
   }, [releaseCamera, clearScene, receiveFrame, refreshDevices, stopCamera]);
 
+  const hasRenderer = initialSource === 'demo' || status.phase === 'running';
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage) return;
+    if (!stage || !hasRenderer) return;
     setSceneError('');
     try {
       sceneRef.current = new RoomScene(stage, (mode, error) => {
@@ -204,7 +278,7 @@ export function useCapture(capture: CaptureSettings, { initialSource, refreshDev
       setSceneError(`The 3D view could not initialize. ${(error as Error).message}`);
     }
     return () => { sceneRef.current?.dispose(); sceneRef.current = null; };
-  }, []);
+  }, [hasRenderer]);
 
   useEffect(() => {
     let lastStats = 0, lastTick = nowSeconds();
@@ -221,20 +295,21 @@ export function useCapture(capture: CaptureSettings, { initialSource, refreshDev
       lastTick = now;
       if (now - lastStats > .32) {
         const c = counters.current;
+        if (!pausedRef.current && c.previousFrame && now - c.previousFrame > Math.max(5, 3 * c.inferenceMs / 1000)) setStalled(true);
         const points = data.current?.surfaces.reduce((sum, s) => sum+s.points.length,0) ?? 0;
         setMetrics({ points, renderFps: !pausedRef.current && points ? scene?.fps || 0 : 0, inferenceMs: c.inferenceMs,
           captureFps: !pausedRef.current && c.previousFrame && now - c.previousFrame < 3 ? c.captureFps : 0, track: data.current?.track });
         lastStats = now;
       }
-    }, stageRef.current ? 50 : 350);
+    }, initialSource === 'demo' ? 50 : 350);
     const onVisibility = () => { if (document.hidden) setPaused(true); };
     document.addEventListener('visibilitychange', onVisibility);
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) setPaused(true);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); releaseCamera(); };
-  }, [releaseCamera, setPaused]);
+  }, [releaseCamera, setPaused, initialSource]);
 
   const exportPLY = useCallback((combined = false) => {
-    if (!data.current) return;
+    if (!data.current || data.current.previewOffset) return;
     const body = exportSurfacePLY(data.current);
     const url = URL.createObjectURL(new Blob([body], { type: 'text/plain' }));
     const label = combined ? 'combined' : sourceRef.current;
@@ -242,5 +317,5 @@ export function useCapture(capture: CaptureSettings, { initialSource, refreshDev
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   }, []);
 
-  return { latestFrame, stageRef, videoRef, previewRef, sceneRef, source, setSource, paused, setPaused, status, activity, sceneError, rendererMode, metrics, startCamera, stopCamera, clearScene, ingestFrame, dropSecondView, exportPLY };
+  return { latestFrame, alignmentFrame, stageRef, videoRef, previewRef, sceneRef, source, setSource, paused, setPaused, status, activity, sceneError, rendererMode, metrics, startCamera, stopCamera, clearScene, ingestFrame, dropSecondView, setSecondLocal, selectScene, exportPLY };
 }

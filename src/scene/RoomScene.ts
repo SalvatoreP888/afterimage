@@ -8,6 +8,7 @@ import { POSE_EDGES, type SceneView } from './visualization';
 export interface ViewSettings extends Paint {
   follow: boolean; trail: boolean; skeleton: boolean; guides: boolean; grid: boolean;
   cameraHeight: number; horizontalFov: number; cameras?: readonly CameraCalibration[];
+  cameraNumber?: 1 | 2;
 }
 const SVG = 'http://www.w3.org/2000/svg';
 const svg = () => document.createElementNS(SVG,'svg');
@@ -124,6 +125,8 @@ export class RoomScene {
 
   update(data: SceneData) {
     const previous = this.data;
+    const layoutChanged = previous?.previewOffset !== data.previewOffset;
+    if (layoutChanged) this.trail = [];
     this.data = data;
     if (!this.settings) return;
     const { track, timestamp } = data;
@@ -138,7 +141,7 @@ export class RoomScene {
     const layers = data.surfaces.filter(s => s.points.length).map(surface =>
       this.layers.find(layer => layer.surface === surface && (this.settings!.mode !== 'recency' || data.demo))
       ?? paint(surface,this.settings!,timestamp));
-    const refit = !this.layers.length || (this.settings.follow && !previous?.track && !!data.track) || previous?.demo !== data.demo ||
+    const refit = layoutChanged || !this.layers.length || (this.settings.follow && !previous?.track && !!data.track) || previous?.demo !== data.demo ||
       this.layers.filter(l=>!l.surface.person).length !== layers.filter(l=>!l.surface.person).length;
     this.layers = layers;
     if (refit) this.fitScene();
@@ -169,7 +172,8 @@ export class RoomScene {
 
   fitScene() {
     const aspect = this.width / this.height;
-    const nearCamera = this.data && !this.data.demo && this.view !== 'top' && !this.settings?.follow;
+    const pairOverview = this.data?.previewOffset || (this.settings?.cameras && this.view === 'orbit');
+    const nearCamera = this.data && !this.data.demo && !pairOverview && this.view !== 'top' && !this.settings?.follow;
     const track = this.data?.track;
     // The live front preset looks down Camera 1's optical axis. Perspective
     // cancels the pinhole depth scale, so the silhouette keeps its proportions.
@@ -182,7 +186,8 @@ export class RoomScene {
       this.camera = camera;
     } else {
       const camera = new THREE.OrthographicCamera(-aspect,aspect,1,-1,.01,200);
-      const direction: Vec3 = this.view === 'top' ? [0,1,.00001] : this.view === 'front' ? [0,0,1] : [.43,.45,1];
+      const direction: Vec3 = this.view === 'top' ? [0,1,.00001] : this.view === 'front' ? [0,0,1]
+        : this.data?.previewOffset ? [.12,.28,1] : [.43,.45,1];
       this.controls.target.set(0,1.42,-2.7);
       camera.position.set(...direction).normalize().multiplyScalar(40).add(this.controls.target);
       this.camera = camera;
@@ -201,12 +206,14 @@ export class RoomScene {
         }
       }
     }
-    if (this.view === 'top' && this.settings?.guides && this.data?.surfaces.some(s=>!s.person) && !this.data.demo) {
-      for (const cam of this.settings.cameras ?? [undefined]) {
+    if ((this.view === 'top' || pairOverview) && this.settings?.guides && this.data?.surfaces.some(s=>!s.person) && !this.data.demo) {
+      const offset = this.data.previewOffset ?? 0;
+      const cameras = offset ? [undefined,undefined] : this.settings.cameras ?? [undefined];
+      cameras.forEach((cam,i) => {
         const m = cam?.worldFromCamera;
-        p.set(m?.[3] ?? 0,0,m?.[11] ?? 0).project(this.camera);
+        p.set(m?.[3] ?? (i ? offset : -offset),m?.[7] ?? this.settings!.cameraHeight,m?.[11] ?? 0).project(this.camera);
         limits.expandByPoint(new THREE.Vector2(p.x,p.y));
-      }
+      });
     }
     if (limits.isEmpty()) {
       this.camera.zoom = .28;
@@ -307,10 +314,11 @@ export class RoomScene {
     this.marker.setAttribute('d',marker);
     this.history.setAttribute('d',settings.trail ? line(this.trail.map(item=>item.point)) : '');
     if (settings.guides && data?.surfaces.some(s => !s.person) && this.view !== 'front') {
-      const cameras = settings.cameras ?? [undefined];
+      const offset = data.previewOffset ?? 0;
+      const cameras = offset ? [undefined,undefined] : settings.cameras ?? [undefined];
       cameras.forEach((cam,i) => {
         const m = cam?.worldFromCamera;
-        const origin: Vec3 = data.demo ? [3.12,.45,-.48] : m ? [m[3],m[7],m[11]] : [0,settings.cameraHeight,0];
+        const origin: Vec3 = data.demo ? [3.12,.45,-.48] : m ? [m[3],m[7],m[11]] : [i ? offset : -offset,settings.cameraHeight,0];
         // A frustum close to the virtual lens otherwise fills the entire image.
         const screen = project(origin);
         if (!screen || screen[0]<0 || screen[0]>w || screen[1]<0 || screen[1]>h ||
@@ -323,7 +331,7 @@ export class RoomScene {
         const corners = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>
           new THREE.Vector3(a*radius,b*radius*(cam ? cam.height/cam.width : .7),-size).applyMatrix4(matrix).add(new THREE.Vector3(...origin)).toArray() as Vec3);
         for (let j=0;j<4;j++) guides += line([origin,corners[j],corners[(j+1)%4],origin]);
-        const xy = project(origin), pos = label(i+1,origin,44,-27-32*i);
+        const xy = project(origin), pos = label(settings.cameraNumber ?? i+1,origin,offset ? 0 : 44,offset ? 56 : -27-32*i);
         if (xy && pos) guides += `M${xy}l-5,-3v9l5,3l5,-3v-9l-5,-3l-5,3l5,3l5,-3M${xy}L${pos}`;
       });
     }
@@ -336,7 +344,7 @@ export class RoomScene {
 
   private draw = (now: number) => {
     this.raf = 0;
-    if (this.disposed) return;
+    if (this.disposed || this.container.hidden) return;
     this.camera.updateMatrixWorld();
     try {
       this.renderer.draw(this.layers,this.camera,this.width,this.height,this.settings?.dots ?? 1);

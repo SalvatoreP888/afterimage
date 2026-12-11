@@ -27,10 +27,16 @@ export function App() {
   const [capture, setCapture] = useState<CaptureSettings>(DEFAULT_CAPTURE);
   const { devices, refreshDevices } = useCameraDevices();
   const fusionRef = useRef<CalibrationPair | undefined>(undefined);
-  const primary = useCapture(capture, { initialSource: 'demo', refreshDevices, getCalibration: () => fusionRef.current?.[0] });
+  const matching = useRef(false);
+  const [selection, setSelection] = useState<'Both' | 'Camera 1' | 'Camera 2'>('Both');
+  const primary = useCapture(capture, { initialSource: 'demo', refreshDevices, matching: () => matching.current,
+    getCalibration: () => fusionRef.current?.[0] });
   const secondary = useCapture(capture, {
-    initialSource: 'webcam', refreshDevices,
-    onFrame: frame => { if (fusionRef.current) primary.ingestFrame(frame, fusionRef.current[1]); },
+    initialSource: 'webcam', refreshDevices, matching: () => matching.current,
+    onFrame: (frame, local) => {
+      primary.setSecondLocal(local);
+      if (fusionRef.current) primary.ingestFrame(frame, fusionRef.current[1]);
+    },
   });
   const [view, setView] = useState<SceneView>('orbit');
   const [colorMode, setColorMode] = useState<ColorMode>('room');
@@ -44,7 +50,9 @@ export function App() {
   const [secondaryPreview, setSecondaryPreview] = useState<PreviewMode>('rgb');
   const [help, setHelp] = useState<'overview' | 'rig' | null>(null);
   const [exported, setExported] = useState(false);
-  const { source, metrics, paused, sceneRef, clearScene, dropSecondView } = primary;
+  const [cameraReport, setCameraReport] = useState('');
+  const { source, sceneRef, clearScene, dropSecondView, ingestFrame, selectScene, setSecondLocal } = primary;
+  const { sceneRef: secondScene, latestFrame: secondFrame, selectScene: selectSecondScene } = secondary;
   const reservedSecondId = secondary.activity.cameraActive ? secondary.status.deviceId || preferredSecondId : '';
   const primaryOptions = devices.filter(camera => camera.deviceId !== reservedSecondId);
   const deviceId = primaryOptions.some(camera => camera.deviceId === preferredDeviceId) ? preferredDeviceId : '';
@@ -55,35 +63,64 @@ export function App() {
   const anyCameraActive = primary.activity.cameraActive || secondary.activity.cameraActive;
   const dualCapture = Boolean(secondId || secondary.activity.cameraActive);
   const showSecond = source === 'webcam' && (Boolean(preferredSecondId) || secondary.activity.cameraActive);
-  const activeCount = [primary, secondary].filter(input => input.status.phase === 'loading' || input.activity.live).length;
+  const activeCount = Number(primary.activity.live) + Number(secondary.activity.live);
   const canStartSecond = Boolean(secondId) && !primary.activity.requesting;
   const canStartPrimary = !secondary.activity.cameraActive || Boolean(pairedPrimaryId);
   const firstId = primary.status.deviceId || pairedPrimaryId;
   const actualSecondId = secondary.status.deviceId || preferredSecondId;
   const [alignmentAttempt, setAlignmentAttempt] = useState(0);
-  const alignment = useRoomAlignment(primary.latestFrame, secondary.latestFrame,
-    activeCount === 2 && Boolean(firstId && actualSecondId && firstId !== actualSecondId),
+  const canAlign = activeCount === 2 && Boolean(firstId && actualSecondId && firstId !== actualSecondId);
+  const alignment = useRoomAlignment(primary.alignmentFrame, secondary.alignmentFrame, canAlign,
     JSON.stringify([firstId, actualSecondId, alignmentAttempt]), capture);
   const storedCameras = alignment && 'cameras' in alignment ? alignment.cameras : undefined;
   const formatChanged = storedCameras && (!matchesFormat(primary.videoRef.current, storedCameras[0]) || !matchesFormat(secondary.videoRef.current, storedCameras[1]));
-  const aligned = showSecond && activeCount === 2 && !formatChanged ? storedCameras : undefined;
-  const combining = Boolean(aligned && primary.activity.live && secondary.activity.live);
+  const aligned = canAlign && !formatChanged ? storedCameras : undefined;
+  const combining = Boolean(aligned && selection === 'Both');
+  const unaligned = activeCount === 2 && selection === 'Both' && !aligned;
+  const split = unaligned && view === 'front';
+  const preview = unaligned && !split;
+  const secondOnly = secondary.activity.live && (!primary.activity.live || selection === 'Camera 2');
+  const displayed = secondOnly || (!primary.activity.cameraActive && secondary.activity.loading) ? secondary : primary;
+  const { paused, metrics } = displayed;
+  const bothVisible = combining || unaligned;
+  const alignmentMessage = formatChanged ? 'Camera format changed. Retry alignment.' : aligned
+    ? `Cameras aligned using ${alignment && 'anchors' in alignment ? alignment.anchors : 0} fixed room anchors.`
+    : activeCount === 2 && !canAlign ? 'Choose two different camera inputs to align the views.'
+    : primary.activity.stalled || secondary.activity.stalled ? 'Waiting for both cameras to send depth frames.'
+    : alignment && 'message' in alignment ? alignment.message
+    : primary.activity.loading || secondary.activity.loading ? 'Waiting for both depth models to start.'
+    : 'Start both cameras to align their views automatically.';
   const { near, far, cameraHeight, horizontalFov } = capture;
   const guide = source === 'demo' ? DEFAULT_CAPTURE : capture;
   const guideHeight = aligned?.[0].worldFromCamera[7] ?? guide.cameraHeight;
   const guideFov = aligned ? 2 * Math.atan(aligned[0].width / (2 * aligned[0].intrinsics.fx)) * 180 / Math.PI : guide.horizontalFov;
 
   useLayoutEffect(() => {
+    matching.current = canAlign && !aligned;
     if (fusionRef.current !== aligned) {
       if (fusionRef.current) dropSecondView();
       fusionRef.current = aligned;
+      if (aligned && secondFrame.current) ingestFrame(secondFrame.current, aligned[1]);
     }
-  }, [aligned, dropSecondView]);
+  }, [aligned, canAlign, dropSecondView, ingestFrame, secondFrame]);
 
   useEffect(() => {
-    sceneRef.current?.configure({ mode: colorMode, near, far, dots, follow, trail, skeleton, grid, guides,
-      cameraHeight: guideHeight, horizontalFov: guideFov, cameras: aligned });
-  }, [colorMode, near, far, dots, follow, trail, skeleton, grid, guides, guideHeight, guideFov, aligned, sceneRef]);
+    const settings = { mode: colorMode, near, far, dots, follow, trail, skeleton, grid, guides };
+    sceneRef.current?.configure({ ...settings, cameraHeight: guideHeight, horizontalFov: guideFov,
+      cameras: combining ? aligned : undefined });
+    secondScene.current?.configure({ ...settings, cameraHeight, horizontalFov, cameraNumber: 2 });
+  }, [colorMode, near, far, dots, follow, trail, skeleton, grid, guides, guideHeight, guideFov, aligned, combining,
+    cameraHeight, horizontalFov, sceneRef, secondScene, secondary.status.phase]);
+
+  useEffect(() => {
+    if (!secondary.activity.cameraActive) setSecondLocal();
+    selectScene(combining ? 'combined' : preview ? 'preview' : 'single');
+    selectSecondScene('single');
+  }, [combining, preview, split, secondOnly, secondary.activity.cameraActive, setSecondLocal, selectScene, selectSecondScene]);
+
+  useEffect(() => {
+    secondScene.current?.setView(view);
+  }, [secondScene, secondary.status.phase, view]);
 
   useEffect(() => {
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setExpanded(false); };
@@ -95,6 +132,7 @@ export function App() {
     setCapture(previous => ({ ...previous, ...patch }));
     if (patch.personOnly === undefined && source === 'webcam') {
       clearScene();
+      secondary.clearScene();
       primary.setPaused(false);
       secondary.setPaused(false);
     }
@@ -105,19 +143,22 @@ export function App() {
   };
   const startPrimary = (pair = false) => {
     if (!canStartPrimary) return;
+    setSelection('Both');
     setAlignmentAttempt(previous => previous + 1);
-    if (source === 'demo') { changeView('front'); setFollow(false); }
+    if (source === 'demo') { changeView(pair ? 'orbit' : 'front'); setFollow(false); }
     setPrimaryPreview('rgb');
     void primary.startCamera(pair || secondary.activity.cameraActive ? pairedPrimaryId : deviceId, backend);
     if (secondary.activity.cameraActive) secondary.setPaused(false);
   };
   const startSecondary = () => {
     if (!canStartSecond) return;
+    setSelection('Both');
+    if (view === 'front') changeView('orbit');
     setAlignmentAttempt(previous => previous + 1);
     primary.setSource('webcam');
     setSecondaryPreview('rgb');
     void secondary.startCamera(secondId, backend);
-    secondary.setPaused(paused && primary.activity.cameraActive);
+    primary.setPaused(false);
   };
   const startWebcams = () => {
     startPrimary(Boolean(secondId));
@@ -133,14 +174,61 @@ export function App() {
     if (source !== 'demo') changeView('orbit');
     primary.setSource('demo');
   };
+  const changePrimaryInput = (id: string) => {
+    setPreferredDeviceId(id);
+    if (id && id === preferredSecondId) setPreferredSecondId('');
+    if (!primary.activity.cameraActive) return;
+    setAlignmentAttempt(previous => previous + 1);
+    setPrimaryPreview('rgb');
+    secondary.setPaused(false);
+    void primary.startCamera(id || (secondary.activity.cameraActive ? primaryOptions[0]?.deviceId : ''), backend);
+  };
   const changeSecondInput = (id: string) => {
     setPreferredSecondId(id);
-    secondary.stopCamera();
+    if (!id || !secondary.activity.cameraActive) {
+      secondary.stopCamera();
+      return;
+    }
+    setAlignmentAttempt(previous => previous + 1);
+    setSecondaryPreview('rgb');
+    primary.setPaused(false);
+    void secondary.startCamera(id, backend);
+  };
+  const swapInputs = () => {
+    // Release both devices before requesting either one again. Some webcam
+    // drivers allow only one stream per device at a time.
+    stopWebcams();
+    setPreferredDeviceId(actualSecondId);
+    setPreferredSecondId(firstId);
+    setAlignmentAttempt(previous => previous + 1);
+    setSelection('Both');
+    setPrimaryPreview('rgb');
+    setSecondaryPreview('rgb');
+    void primary.startCamera(actualSecondId, backend);
+    void secondary.startCamera(firstId, backend);
   };
   const exportScene = () => {
-    primary.exportPLY(Boolean(aligned));
+    displayed.exportPLY(combining);
     setExported(true);
     window.setTimeout(() => setExported(false), 2500);
+  };
+  const copyCameraStatus = async () => {
+    // Only include capture statistics. Omit images, device labels, IDs and raw browser errors.
+    const lines = [`Afterimage · ${view} · ${selection} · ${activeCount} active`];
+    [primary, secondary].forEach(({ status, activity, paused, videoRef, metrics, latestFrame }, index) => {
+      const video = videoRef.current;
+      const state = status.muted ? 'muted' : activity.stalled ? 'stalled' : paused && activity.live ? 'paused' : status.phase;
+      const size = video?.videoWidth ? `${video.videoWidth}×${video.videoHeight}` : 'no video';
+      const depth = latestFrame.current ? `${metrics.captureFps.toFixed(1)} Hz · ${Math.round(metrics.inferenceMs)} ms` : 'no depth frames';
+      lines.push(`Camera ${index + 1} · ${state} · ${size} · ${depth} · ${status.backend ?? 'no model'}`);
+    });
+    if (showSecond) lines.push(alignmentMessage);
+    const report = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(report);
+      setCameraReport('Camera status copied');
+      window.setTimeout(() => setCameraReport(''), 3000);
+    } catch { setCameraReport(report); }
   };
 
   return <div className={expanded ? "app-shell expanded" : "app-shell"}>
@@ -152,7 +240,8 @@ export function App() {
       <nav className="header-actions" aria-label="Capture actions">
         <button className="help-button" title="Help" aria-label="Help" onClick={() => setHelp('overview')}><Icon name="help" /></button>
         {!IS_LOCAL && <a className="button secondary source-download" href={SOURCE_ARCHIVE} download><Icon name="download" />Download source</a>}
-        <button className="button secondary export-button" aria-label="Export PLY" onClick={exportScene} disabled={!metrics.points}><Icon name="download" /><span>{exported ? 'Exported' : 'Export PLY'}</span></button>
+        <button className="button secondary export-button" aria-label="Export PLY" title={unaligned ? 'Select one camera or wait for alignment to export' : 'Export PLY'}
+          onClick={exportScene} disabled={unaligned || !metrics.points}><Icon name="download" /><span>{exported ? 'Exported' : 'Export PLY'}</span></button>
         <button className={`button camera-button ${anyCameraActive ? 'stop-button' : 'primary'}`} onClick={anyCameraActive ? stopWebcams : startWebcams}>
           <Icon name="camera" />{anyCameraActive ? 'Stop webcam' : 'Start webcam'}{dualCapture ? 's' : ''}
         </button>
@@ -161,18 +250,21 @@ export function App() {
 
     <main className="workbench">
       <Viewport
-        stageRef={primary.stageRef} view={view} onView={changeView} onZoom={direction => sceneRef.current?.zoomBy(direction)}
-        onFit={() => { setFollow(false); sceneRef.current?.fitScene(); }}
+        stageRef={primary.stageRef} secondStageRef={secondary.stageRef} split={split} secondOnly={secondOnly}
+        view={view} onView={changeView} onZoom={direction => { sceneRef.current?.zoomBy(direction); secondScene.current?.zoomBy(direction); }}
+        onFit={() => { setFollow(false); sceneRef.current?.fitScene(); secondScene.current?.fitScene(); }}
         expanded={expanded} onExpand={() => setExpanded(!expanded)} personOnly={capture.personOnly}
         error={primary.status.phase === 'error' ? primary.status.message : undefined} source={source} paused={paused}
-        combining={combining}
+        combining={combining} preview={preview} showSecond={showSecond}
         onPause={() => { primary.setPaused(!paused); secondary.setPaused(!paused); }}
         onStart={anyCameraActive ? () => startPrimary() : startWebcams}
         startLabel={secondary.activity.cameraActive ? 'Start camera 1' : dualCapture ? 'Start webcams' : 'Start webcam'}
         startDisabled={!canStartPrimary}
-        activity={combining ? { ...primary.activity, cameraActive: true, live: true } : primary.activity}
-        rendererMode={primary.rendererMode} sceneError={primary.sceneError}
-        metrics={combining ? { ...metrics, captureFps: metrics.captureFps + secondary.metrics.captureFps } : metrics}
+        activity={displayed.activity}
+        rendererMode={displayed.rendererMode} sceneError={displayed.sceneError || (split ? secondary.sceneError : '')}
+        metrics={bothVisible ? { ...metrics, captureFps: metrics.captureFps + secondary.metrics.captureFps,
+          points: metrics.points + (split ? secondary.metrics.points : 0),
+          track: metrics.track ?? (split ? secondary.metrics.track : undefined) } : metrics}
       />
 
       <aside className="rail" aria-label="Capture and reconstruction settings">
@@ -183,6 +275,13 @@ export function App() {
             <button aria-pressed={source === 'webcam'} onClick={() => { if (source !== 'webcam') { changeView('front'); setFollow(false); primary.setSource('webcam'); } }}>Webcam</button>
           </div>
           <div hidden={source === 'demo'}>
+            {primary.activity.cameraActive && secondary.activity.cameraActive && <div className="segmented camera-tabs" role="group" aria-label="3D camera view">
+              {(['Both', 'Camera 1', 'Camera 2'] as const).map(name =>
+                <button key={name} aria-pressed={selection === name} onClick={() => setSelection(name)}
+                  disabled={name === 'Camera 1' && !primary.activity.live || name === 'Camera 2' && !secondary.activity.live}>{name}</button>)}
+            </div>}
+            {(dualCapture || showSecond) && <p className="small-note muted" role="status" aria-label="Room alignment">{alignmentMessage}</p>}
+            {preview && <p className="small-note">Both scans are live. Their positions are temporary until the room aligns.</p>}
             <CameraPreview camera={1} model={primary} preview={primaryPreview} onPreview={setPrimaryPreview} />
             <CameraPreview camera={2} model={secondary} preview={secondaryPreview} onPreview={setSecondaryPreview} hidden={!showSecond} />
           </div>
@@ -190,16 +289,19 @@ export function App() {
 
         <section hidden={source === 'demo'} className="input-section device-section" aria-label="Camera settings">
           <label className="field-label" htmlFor="camera-input">Camera 1 input</label>
-          <select id="camera-input" value={deviceId} disabled={primary.activity.cameraActive} onChange={event => setPreferredDeviceId(event.target.value)}>
+          <select id="camera-input" value={primary.status.deviceId || deviceId} disabled={primary.activity.requesting} onChange={event => changePrimaryInput(event.target.value)}>
             <option value="">Default camera</option>
             {primaryOptions.map(camera => <option key={camera.deviceId} value={camera.deviceId}>{camera.label || `Camera ${devices.indexOf(camera) + 1}`}</option>)}
           </select>
           <label className="field-label camera-secondary-label" htmlFor="camera-input-2">Camera 2 input</label>
-          <select id="camera-input-2" value={secondId} disabled={secondary.activity.cameraActive} onChange={event => changeSecondInput(event.target.value)}>
+          <select id="camera-input-2" value={secondId} disabled={secondary.activity.requesting} onChange={event => changeSecondInput(event.target.value)}>
             <option value="">Off</option>
             {secondaryOptions.map(camera => <option key={camera.deviceId} value={camera.deviceId}>{camera.label || `Camera ${devices.indexOf(camera) + 1}`}</option>)}
           </select>
           {devices.length === 0 && <p className="muted small-note">Choose Start webcam and allow access to list available cameras.</p>}
+          {primary.activity.cameraActive && secondary.activity.cameraActive && firstId && actualSecondId && firstId !== actualSecondId &&
+            <button className="button secondary full camera-action" disabled={primary.activity.requesting || secondary.activity.requesting}
+              onClick={swapInputs}>Swap camera inputs</button>}
           {secondary.activity.cameraActive && !primary.activity.cameraActive && <button className="button secondary full camera-action"
             disabled={!canStartPrimary} onClick={() => startPrimary()}>Start camera 1</button>}
           {source === 'webcam' && (secondId || secondary.activity.cameraActive) && <button className="button secondary full camera-action"
@@ -217,16 +319,11 @@ export function App() {
 
         <section hidden={source === 'demo'} className="input-section rig-section">
           <div className="section-heading"><h3>Camera rig</h3><span>{activeCount} active</span></div>
-          {(dualCapture || showSecond) && <div className="rig-calibration">
-            <p className="small-note muted" role="status" aria-label="Room alignment">
-              {formatChanged ? 'Camera format changed. Retry alignment.' : aligned
-                ? `Cameras aligned using ${alignment && 'anchors' in alignment ? alignment.anchors : 0} fixed room anchors.`
-                : alignment && 'message' in alignment ? alignment.message
-                  : 'Start both cameras to align their views automatically.'}
-            </p>
-            {(aligned || formatChanged) && activeCount === 2 &&
-              <button className="button secondary full camera-action" onClick={() => setAlignmentAttempt(previous => previous + 1)}>Retry room alignment</button>}
-          </div>}
+          {canAlign && <button className="button secondary full camera-action" onClick={() => {
+            setSelection('Both'); setAlignmentAttempt(previous => previous + 1);
+          }}>Retry room alignment</button>}
+          <button className="button secondary full camera-action" onClick={copyCameraStatus}>Copy camera status</button>
+          {cameraReport && <p className="small-note camera-report" role="status">{cameraReport}</p>}
           <button className="inline-link" onClick={() => setHelp('rig')}>Camera rig help</button>
         </section>
         <section>
@@ -271,7 +368,7 @@ export function App() {
           {!IS_LOCAL && <a className="mobile-download" href={SOURCE_ARCHIVE} download>Download source</a>}
           <button className="button secondary full" onClick={() => {
             setFollow(false); setCapture(previous => ({...previous, personOnly:false}));
-            clearScene(); changeView(source === 'demo' ? 'orbit' : 'front');
+            clearScene(); secondary.clearScene(); changeView(source === 'demo' ? 'orbit' : 'front');
             if (source === 'webcam') { primary.setPaused(false); secondary.setPaused(false); }
           }}><Icon name="reset" />Reset scene</button>
         </div>

@@ -14,11 +14,13 @@ export function HelpDialog({ open, onClose, section = 'overview' }: { open: bool
         <h3>Set up your cameras</h3>
         <p>Choose <strong>Start webcam</strong> and allow camera access. The depth and pose models download on first use. Frames stay on this device.</p>
         <p>To add another view, choose a different device under <strong>Camera 2 input</strong> and start it. Keep both cameras still and aim them at an overlapping area. Doors, shelves and furniture at different depths give the app fixed points to match.</p>
-        <p>Camera 1 stays visible while alignment runs. After moving a camera, choose <strong>Retry room alignment</strong>. Use <strong>Reset scene</strong> to relearn the background.</p>
+        <p>Choose <strong>Both</strong> to see both scans. While <strong>Unaligned scans</strong> is visible, Orbit and Top place them side by side on the grid. The gap is temporary. Front shows each camera head-on. Once a match is stable the scans combine automatically.</p>
+        <p>Choose <strong>Camera 1</strong> or <strong>Camera 2</strong> to inspect or export one view. The rate beside each preview shows how often new depth frames arrive.</p>
+        <p><strong>Swap camera inputs</strong> exchanges the two devices and restarts alignment. If you move a camera, choose <strong>Retry room alignment</strong>. Use <strong>Reset scene</strong> to relearn the background.</p>
       </section>
       <section>
         <h3>Explore the view</h3>
-        <p><strong>Front</strong> lines up with Camera 1. Drag to rotate the room, or choose <strong>Top</strong> for the path and camera positions. Scroll or pinch to zoom. <strong>Fit scene</strong> restores the selected angle.</p>
+        <p><strong>Front</strong> lines up with the selected camera or Camera 1 in a combined view. Drag to rotate the room, or choose <strong>Top</strong> for the path and camera positions. Scroll or pinch to zoom. <strong>Fit scene</strong> restores the selected angle.</p>
         <p>Pause freezes the surfaces and tracking while you explore. Choose <strong>Original color</strong> for camera colors, <strong>Depth</strong> for approximate distance from Camera 1, or <strong>Recency</strong> to see when a surface was last observed.</p>
       </section>
       <section>

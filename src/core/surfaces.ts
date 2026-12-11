@@ -1,6 +1,6 @@
 import { RoomStability } from './RoomStability';
 import { backproject, backprojectCalibrated, depthToDistance, trackPose } from './projection';
-import type { CameraCalibration, CaptureSettings, DepthFrame, TrackState } from './types';
+import type { CameraCalibration, CaptureSettings, DepthFrame, TrackState, Vec3 } from './types';
 
 /** Indices reference the original image grid, including gaps. Only 'points' are valid vertices. */
 export interface Surface {
@@ -115,10 +115,44 @@ export class CameraSurface {
   }
 }
 
-export interface SceneData { surfaces: Surface[]; track?: TrackState; timestamp: number; demo: boolean }
+export interface SceneData {
+  surfaces: Surface[]; track?: TrackState; timestamp: number; demo: boolean;
+  /** Display-only separation of unregistered scans. Never a measured camera baseline. */
+  previewOffset?: number;
+}
 
-export function combineViews(views: Map<string, Observation>, personOnly: boolean): SceneData {
-  const cameras = ['cam-1','cam-2'].map(id => views.get(id)).filter((view): view is Observation => !!view);
+// Keep a fixed gap between the two local view frusta until a real pose is known.
+// Moving one scan for display must never modify either learned background.
+const placements = new WeakMap<Observation, { offset: number; placed: Observation }>();
+function place(view: Observation, offset: number): Observation {
+  const previous = placements.get(view);
+  if (previous?.offset === offset) return previous.placed;
+  const shift = ([x, y, z]: Vec3): Vec3 => [x + offset, y, z];
+  function move(surface: Surface) {
+    if (!surface.points.length) return surface;
+    const positions = surface.positions.slice();
+    for (const i of surface.points) positions[3*i] += offset;
+    return { ...surface, positions };
+  }
+  const { track } = view;
+  const placed = { ...view, room: move(view.room), person: move(view.person),
+    track: track && { ...track, position: shift(track.position), joints: track.joints?.map(shift) } };
+  placements.set(view, { offset, placed });
+  return placed;
+}
+
+export function previewViews(first: Observation, second: Observation, settings: CaptureSettings): SceneData {
+  const previewOffset = settings.far * Math.tan(settings.horizontalFov * Math.PI / 360) + .2;
+  const views = [place(first, -previewOffset), place(second, previewOffset)];
+  const timestamp = Math.max(first.timestamp, second.timestamp);
+  const surfaces = settings.personOnly ? [] : views.map(view => view.room);
+  for (const view of views) if (view.person.points.length) surfaces.push(view.person);
+  const track = views.find(view => view.track && timestamp - view.timestamp <= 1)?.track;
+  return { surfaces, timestamp, track, demo: false, previewOffset };
+}
+
+export function combineViews(views: Map<string, Observation>, personOnly: boolean, includeSecond = true): SceneData {
+  const cameras = (includeSecond ? ['cam-1','cam-2'] : ['cam-1']).map(id => views.get(id)).filter((view): view is Observation => !!view);
   const timestamp = Math.max(0, ...cameras.map(view => view.timestamp));
   const current = cameras.filter(view => timestamp - view.timestamp <= 1);
   // Independent webcams are not synchronized. Choose a single current silhouette
@@ -131,6 +165,7 @@ export function combineViews(views: Map<string, Observation>, personOnly: boolea
 }
 
 export function exportSurfacePLY(data: SceneData): string {
+  if (data.previewOffset) throw new Error('Select one camera or wait for room alignment before exporting.');
   const rows: string[] = [];
   for (const surface of data.surfaces) {
     const { positions, rgb, seen, person } = surface;

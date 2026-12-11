@@ -23,7 +23,7 @@ function stableDepth(frame: RoomFrame, earlier: RoomFrame, x: number, y: number)
 
 async function match(frames: RoomRequest['frames'], older: RoomRequest['frames']): Promise<RoomAnchor[]> {
   const { cv } = await ready;
-  const orb = new cv.ORB(700, 1.2, 6, 15, 0, 2, cv.ORB_HARRIS_SCORE, 21, 12);
+  const orb = new cv.ORB(1400, 1.2, 8, 15, 0, 2, cv.ORB_HARRIS_SCORE, 21, 12);
   const matcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
   const mask = new cv.Mat();
   const matches = new cv.DMatchVectorVector();
@@ -31,7 +31,7 @@ async function match(frames: RoomRequest['frames'], older: RoomRequest['frames']
   const features = frames.map(() => ({ rgba: new cv.Mat(), gray: new cv.Mat(), points: new cv.KeyPointVector(), desc: new cv.Mat() }));
   try {
     features.forEach(({ rgba, gray, points, desc }, i) => {
-      const frame = frames[i];
+      const frame = frames[i].detail ?? frames[i];
       rgba.create(frame.height, frame.width, cv.CV_8UC4);
       rgba.data.set(frame.rgba);
       cv.cvtColor(rgba, gray, cv.COLOR_RGBA2GRAY);
@@ -50,13 +50,24 @@ async function match(frames: RoomRequest['frames'], older: RoomRequest['frames']
       } finally { items.delete(); }
     };
     const anchors: RoomAnchor[] = [];
+    // PnP, depth stability and person masking use the smaller depth grid.
+    const depthPixel = (frame: RoomFrame, p: { x: number; y: number }) => frame.detail ? {
+      x: (p.x + .5) * frame.width / frame.detail.width - .5,
+      y: (p.y + .5) * frame.height / frame.detail.height - .5,
+    } : p;
+    const used = new Set<number>();
     for (let i = 0; i < matches.size(); i++) {
       const pair = best(matches, i);
       if (!pair || best(reverse, pair.trainIdx)?.trainIdx !== pair.queryIdx) continue;
-      const a = first.points.get(pair.queryIdx).pt, b = second.points.get(pair.trainIdx).pt;
+      const a = depthPixel(frames[0], first.points.get(pair.queryIdx).pt);
+      const b = depthPixel(frames[1], second.points.get(pair.trainIdx).pt);
+      const cell = Math.floor(a.y / 3) * frames[0].width + Math.floor(a.x / 3);
+      if (used.has(cell)) continue;
       const d1 = stableDepth(frames[0], older[0], Math.round(a.x), Math.round(a.y));
       const d2 = stableDepth(frames[1], older[1], Math.round(b.x), Math.round(b.y));
-      if (d1 !== undefined && d2 !== undefined) anchors.push({ first: [a.x, a.y], second: [b.x, b.y], firstDepth: d1, secondDepth: d2 });
+      if (d1 === undefined || d2 === undefined) continue;
+      used.add(cell);
+      anchors.push({ first: [a.x, a.y], second: [b.x, b.y], firstDepth: d1, secondDepth: d2 });
       if (anchors.length === 250) break;
     }
     return anchors;

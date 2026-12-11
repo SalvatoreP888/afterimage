@@ -11,6 +11,8 @@ export interface DepthFrame {
   width: number;
   height: number;
   rgba: Uint8ClampedArray;
+  /** Higher resolution pixels from this same exposure, only while aligning. */
+  detail?: { width: number; height: number; rgba: Uint8ClampedArray };
   depth: Float32Array;
   mask?: Float32Array;
   pose?: PoseObservation;

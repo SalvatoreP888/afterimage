@@ -14,7 +14,7 @@ export function useRoomAlignment(first: RefObject<DepthFrame | undefined>, secon
     let worker: Worker;
     try { worker = new Worker(new URL('./roomAlignment.worker.ts', import.meta.url), { type: 'module' }); }
     catch {
-      setState({ session, result: { message: 'Room alignment could not start. Restart the cameras to retry.' } });
+      setState({ session, result: { message: 'Room alignment could not start. Choose Retry room alignment.' } });
       return;
     }
     let last = [-Infinity, -Infinity];
@@ -24,11 +24,15 @@ export function useRoomAlignment(first: RefObject<DepthFrame | undefined>, secon
       if (sentAt && performance.now() - sentAt > 30000) {
         finished = true;
         worker.terminate();
-        setState({ session, result: { message: 'Room alignment timed out. Restart the cameras to retry.' } });
+        setState({ session, result: { message: 'Room alignment timed out. Choose Retry room alignment.' } });
         return;
       }
       const a = first.current, b = second.current;
-      if (sentAt || !a || !b || a.timestamp <= last[0] || b.timestamp <= last[1] || Math.abs(a.timestamp - b.timestamp) > 2.5) return;
+      if (sentAt || !a || !b || a.timestamp <= last[0] || b.timestamp <= last[1]) return;
+      if (Math.abs(a.timestamp - b.timestamp) > 2.5) {
+        setState({ session, result: { message: 'Waiting for frames closer together in time. Check the depth rate for each camera.' } });
+        return;
+      }
       last = [a.timestamp, b.timestamp];
       sentAt = performance.now();
       const request: RoomRequest = { frames: [a, b], settings: { near, far, cameraHeight, horizontalFov } };
@@ -45,9 +49,9 @@ export function useRoomAlignment(first: RefObject<DepthFrame | undefined>, secon
     worker.onerror = () => {
       finished = true;
       worker.terminate();
-      setState({ session, result: { message: 'Room alignment could not load. Restart the cameras to retry.' } });
+      setState({ session, result: { message: 'Room alignment could not load. Choose Retry room alignment.' } });
     };
     return () => { clearInterval(timer); worker.terminate(); };
   }, [enabled, session, first, second, near, far, cameraHeight, horizontalFov]);
-  return state?.session === session ? state.result : undefined;
+  return enabled && state?.session === session ? state.result : undefined;
 }

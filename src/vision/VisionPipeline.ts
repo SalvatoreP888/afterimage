@@ -5,6 +5,7 @@ import { resizeMask } from './normalization';
 
 export type { VisionStatus } from './protocol';
 interface PipelineCallbacks {
+  matching?(): boolean;
   onFrame(frame: DepthFrame): void;
   onStatus(status: VisionStatus): void;
   onError(error: Error): void;
@@ -24,6 +25,7 @@ export class VisionPipeline {
   private poseWarning: string | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private context: CanvasRenderingContext2D | null = null;
+  private detail: CanvasRenderingContext2D | null = null;
   private generation = 0;
   private frameEpoch = 0;
   private running = false;
@@ -145,6 +147,7 @@ export class VisionPipeline {
     this.poseLoading = null;
     this.poseWarning = null;
     this.context = null;
+    this.detail = null;
     this.canvas = null;
   }
 
@@ -205,7 +208,20 @@ export class VisionPipeline {
     const height = Math.max(2, Math.round(video.videoHeight * scale));
     if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
     try {
-      context.drawImage(video, 0, 0, width, height);
+      // Preserve corners and texture for matching different lenses. Depth,
+      // masks and the RGB used for matching must all refer to one exposure.
+      let detail: DepthFrame['detail'];
+      if (this.callbacks.matching?.() && scale < 1) {
+        this.detail ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        if (this.detail) {
+          const image = this.detail.canvas;
+          const w = Math.min(video.videoWidth, width * 3), h = Math.min(video.videoHeight, height * 3);
+          if (image.width !== w || image.height !== h) { image.width = w; image.height = h; }
+          this.detail.drawImage(video, 0, 0, w, h);
+          detail = { width: w, height: h, rgba: this.detail.getImageData(0, 0, w, h).data };
+        }
+      }
+      context.drawImage(detail ? this.detail!.canvas : video, 0, 0, width, height);
       const rgba = context.getImageData(0, 0, width, height).data;
       // The worker gets a copy; the original synchronized RGB remains for surface colors.
       const workerPixels = new Uint8ClampedArray(rgba);
@@ -219,7 +235,7 @@ export class VisionPipeline {
         return;
       }
       this.callbacks.onFrame({
-        timestamp, width, height, rgba, depth: result.depth,
+        timestamp, width, height, rgba, detail, depth: result.depth,
         ...person,
         inferenceMs: performance.now() - started,
         backend: result.backend,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CameraSurface, combineViews, exportSurfacePLY } from '../src/core/surfaces';
+import { CameraSurface, combineViews, exportSurfacePLY, previewViews } from '../src/core/surfaces';
 import type { DepthFrame } from '../src/core/types';
 import { paint } from '../src/scene/SurfaceRenderer';
 
@@ -60,12 +60,27 @@ test('aligned cameras retain both rooms and exactly one current person, includin
   const inputs = new Map([['cam-1',a],['cam-2',b]]);
   const full = combineViews(inputs,false);
   assert.deepEqual(full.surfaces,[a.room,b.room,a.person]);
+  assert.deepEqual(combineViews(inputs,false,false).surfaces,[a.room,a.person]);
+  assert.deepEqual(combineViews(inputs,false,true).surfaces,full.surfaces);
   assert.match(exportSurfacePLY(full),/element vertex 23\n/);
   inputs.set('cam-2',{ ...b,timestamp:3 });
   const isolated = combineViews(inputs,true);
   assert.deepEqual(isolated.surfaces,[b.person]);
   assert.match(exportSurfacePLY(isolated),/element vertex 1\n/);
   assert.equal(combineViews(new Map([['cam-1',new CameraSurface().update(frame(5),settings)]]),true).surfaces.length,0);
+});
+
+test('preview places both scans and silhouettes in one world without changing or exporting local coordinates', () => {
+  const a = new CameraSurface().update(frame(1,2),settings);
+  const b = new CameraSurface().update(frame(1,4),settings);
+  const x = b.room.positions[0];
+  const scene = previewViews(a,b,settings);
+  assert.equal(scene.surfaces.length,4);
+  assert.ok(scene.surfaces[0].positions[0] < 0 && scene.surfaces[1].positions[0] > 0);
+  assert.ok(scene.surfaces[2].positions[6] < 0 && scene.surfaces[3].positions[12] > 0);
+  assert.equal(b.room.positions[0],x);
+  assert.equal(previewViews(a,b,{...settings,personOnly:true}).surfaces.length,2);
+  assert.throws(() => exportSurfacePLY(scene), /alignment/);
 });
 
 test('room colors distinguish people from unconfirmed background while original color preserves RGB', () => {
