@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { FadeSettings, SplatBuffers, TrackState, Vec3 } from '../core/types';
+import type { CameraCalibration, FadeSettings, SplatBuffers, TrackState, Vec3 } from '../core/types';
 import {
-  cameraFrustum, COLOR_MODES, COLOR_RAMPS, GRID_LAYERS, POSE_EDGES, RECENCY_SPAN,
+  fitVisibleScene, FLOOR_ARROW, OrientationGuides, REDUCED_MOTION_HALF_LIFE, cameraFrustum, COLOR_MODES, COLOR_RAMPS, GRID_LAYERS, POSE_EDGES, RECENCY_SPAN,
   SCENE_BACKGROUND, TRACK_COLOR, TRACK_RING, viewerFov, VIEW_MAX_DISTANCE,
   VIEW_MIN_DISTANCE, VIEW_OFFSETS, VIEW_TARGET, VIEW_ZOOM_STEP, type ColorMode, type SceneView,
 } from './visualization';
@@ -117,7 +117,11 @@ export class SplatScene {
   private reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   private followDelta = new THREE.Vector3();
 
+  private guides: OrientationGuides;
+  private reduceTrails = false;
+
   constructor(private container: HTMLElement) {
+    this.guides = new OrientationGuides(container);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.setClearColor(SCENE_BACKGROUND, 1);
@@ -161,6 +165,8 @@ export class SplatScene {
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(segments.flat(2), 3));
       this.scene.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false })));
     }
+    const arrow = new THREE.BufferGeometry().setFromPoints(FLOOR_ARROW.flat().map(point => new THREE.Vector3(...point)));
+    this.scene.add(new THREE.LineSegments(arrow, new THREE.LineBasicMaterial({ color: 0xace0d6 })));
     const cameraMaterial = new THREE.LineBasicMaterial({ color: 0x96c5c1, transparent: true, opacity: 0.77, depthWrite: false });
     const cameraBody = new THREE.BoxGeometry(0.18, 0.12, 0.10);
     const cameraEdges = new THREE.EdgesGeometry(cameraBody);
@@ -283,6 +289,27 @@ export class SplatScene {
   setSkeleton(on: boolean): void { this.skeletonEnabled = on; }
   setTrail(on: boolean): void { this.trailEnabled = on; this.trail.visible = on; }
 
+  setOrientationGuides(height: number, cameras?: readonly CameraCalibration[]): void {
+    this.guides.set(height, cameras);
+  }
+
+  setReduceTrails(on: boolean): void {
+    this.reduceTrails = on;
+  }
+
+  fitScene(): void {
+    const fit = fitVisibleScene(this.latestBuffers, performance.now() / 1000 + this.clockOffset, this.displayFade(), this.camera.aspect);
+    if (!fit) return;
+    const offset = this.camera.position.clone().sub(this.controls.target).setLength(fit.distance);
+    this.controls.target.set(...fit.center);
+    this.camera.position.copy(this.controls.target).add(offset);
+    this.controls.update();
+  }
+
+  private displayFade(): FadeSettings {
+    return this.reduceTrails ? { ...this.fade, motionHalfLife: Math.min(this.fade.motionHalfLife, REDUCED_MOTION_HALF_LIFE) } : this.fade;
+  }
+
   setView(view: SceneView): void {
     const damping = this.controls.enableDamping;
     this.controls.enableDamping = false;
@@ -348,6 +375,7 @@ export class SplatScene {
     const dt = Math.min(0.1, (time - this.lastAnimation) / 1000); this.lastAnimation = time;
     if (document.hidden) return;
     this.material.uniforms.uNow.value = now;
+    this.material.uniforms.uMotionHalfLife.value = this.displayFade().motionHalfLife;
     this.trailMaterial.uniforms.uNow.value = now;
     if (this.track) {
       const freshness = Math.pow(0.5, Math.max(0, now - this.track.timestamp) / Math.max(0.15, this.fade.motionHalfLife));
@@ -364,6 +392,11 @@ export class SplatScene {
     // New data can reorder/remove voxels; stale draw indices must never reference pruned samples.
     if (this.sortPending && (this.dataChanged || now - this.lastSort >= 0.12)) { this.sort(); this.lastSort = now; this.dataChanged = false; }
     this.renderer.render(this.scene, this.camera);
+    const { clientWidth: width, clientHeight: height } = this.container;
+    this.guides.draw(point => {
+      const p = new THREE.Vector3(...point).project(this.camera);
+      return Math.abs(p.z) <= 1 ? { x: (p.x + 1) * width / 2, y: (1 - p.y) * height / 2 } : null;
+    }, width, height);
     this.frames++;
     if (time - this.fpsStart >= 800) { this._fps = this.frames * 1000 / (time - this.fpsStart); this.frames = 0; this.fpsStart = time; }
   };
@@ -373,6 +406,7 @@ export class SplatScene {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.resizeObserver.disconnect();
+    this.guides.clear();
     this.controls.dispose();
     const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>();
     this.scene.traverse(object => {

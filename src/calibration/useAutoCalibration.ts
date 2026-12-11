@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import type { CalibrationMessage, CalibrationPair } from './board';
+import { SQUARE_METERS, type CalibrationMessage, type CalibrationPair, type CalibrationSample } from './board';
 
 interface Rig {
   firstId: string;
@@ -32,9 +32,9 @@ export function useAutoCalibration(first: RefObject<HTMLVideoElement | null>, se
 
   const cancel = () => { stop(); setProgress(undefined); };
 
-  const start = () => {
+  const start = (squareMeters = SQUARE_METERS, screen = false) => {
     const videos = [first.current, second.current];
-    if (!ready || !firstId || !secondId || !videos[0] || !videos[1] || run.current) return;
+    if (!Number.isFinite(squareMeters) || squareMeters <= 0 || !ready || !firstId || !secondId || !videos[0] || !videos[1] || run.current) return;
     const streams = [videos[0], videos[1]];
     const canvases = streams.map(() => document.createElement('canvas'));
     const contexts = canvases.map(canvas => canvas.getContext('2d', { willReadFrequently: true }));
@@ -67,7 +67,8 @@ export function useAutoCalibration(first: RefObject<HTMLVideoElement | null>, se
           lastVideoTimes[i] = video.currentTime;
           return context.getImageData(0, 0, canvas.width, canvas.height);
         });
-        worker.postMessage(images, images.map(image => image.data.buffer));
+        const request: CalibrationSample = { images: [images[0], images[1]], squareMeters, screen };
+        worker.postMessage(request, images.map(image => image.data.buffer));
         replyTimeout = window.setTimeout(() => failure('Calibration took too long. Try again after the depth models finish loading.'), 45000);
       } catch {
         failure('Could not sample both cameras. Make sure both feeds are playing, then try again.');
@@ -94,7 +95,7 @@ export function useAutoCalibration(first: RefObject<HTMLVideoElement | null>, se
     };
     setRig(undefined);
     setCalibrating(true);
-    setProgress({ type: 'sample', accepted: 0, message: 'Show the printed checkerboard to both cameras.' });
+    setProgress({ type: 'sample', accepted: 0, message: screen ? 'Show the screen to both cameras.' : 'Show the printed checkerboard to both cameras.' });
     schedule();
   };
 

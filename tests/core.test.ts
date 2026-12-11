@@ -4,7 +4,7 @@ import { TemporalSplatMap, opacityAt } from '../src/core/TemporalSplatMap';
 import { backproject, depthToDistance, projectFrame } from '../src/core/projection';
 import { sampleDemo } from '../src/core/demo';
 import type { DepthFrame, FadeSettings, SplatSample } from '../src/core/types';
-import { COLOR_RAMPS, DEPTH_PREVIEW_COLORS, rampAt } from '../src/scene/visualization';
+import { COLOR_RAMPS, DEPTH_PREVIEW_COLORS, fitVisibleScene, rampAt } from '../src/scene/visualization';
 
 const fade: FadeSettings = { halfLife: 4, motionHalfLife: 0.5, fadeIn: 0, splatSize: 1 };
 const point = (x = 0, dynamic = false): SplatSample => ({ position: [x, 1, -2], color: [0.5, 0.8, 0.7], radius: 0.03, confidence: 1, dynamic });
@@ -92,4 +92,16 @@ test('demo is deterministic, contains finite surface geometry, and moves its tra
   assert.equal(a.track.joints?.length, 33);
   assert.ok(a.samples.every(s => s.position.every(Number.isFinite)));
   assert.deepEqual(a.track, sampleDemo(1).track);
+});
+
+test('scene fit ignores isolated outliers and faded cells and works in portrait', () => {
+  const map = new TemporalSplatMap({ voxelSize: 0.01 });
+  assert.equal(fitVisibleScene(map.buffers(), 10, fade, 1), undefined);
+  map.ingest([point(-200)], 0);
+  map.ingest([...Array.from({ length: 80 }, (_, i) => point((i - 39.5) / 20)), point(200)], 60);
+  const landscape = fitVisibleScene(map.buffers(), 60, fade, 1.5)!;
+  const portrait = fitVisibleScene(map.buffers(), 60, fade, 0.65)!;
+  assert.ok(Math.abs(landscape.center[0]) < 0.1);
+  close(landscape.center[2], -2);
+  assert.ok(landscape.distance < 10 && portrait.distance > landscape.distance);
 });

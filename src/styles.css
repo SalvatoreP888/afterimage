@@ -525,3 +525,27 @@ dialog::backdrop { background: #02080cbd; backdrop-filter: blur(4px); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+.scene-guide-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  color: #edfaff;
+  background: #111f2bea;
+  border: 1px solid #6b919c;
+  border-radius: 4px;
+  padding: 2px 5px;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+.scene-explanation, .scene-trail-control, .screen-choice { font-size: 0.78rem; }
+.scene-explanation { color: var(--muted); }
+.scene-trail-control, .screen-choice { display: inline-flex; align-items: center; gap: 6px; }
+.screen-choice { margin-block: 6px; }
+.screen-choice input[type="number"] { width: 5.5rem; }
+.scene-fit { width: auto; padding-inline: 8px; display: inline-flex; gap: 5px; white-space: nowrap; }
+@media (max-width: 575px) {
+  .scene-bottom .orbit-hint { display: none; }
+  .scene-bottom { justify-content: flex-end; }
+}

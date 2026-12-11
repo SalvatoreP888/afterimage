@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CALIBRATION_VIEWS, type CalibrationPair } from './calibration/board';
+import { CALIBRATION_VIEWS, screenSquareMeters, SQUARE_METERS, type CalibrationPair } from './calibration/board';
 import { useAutoCalibration } from './calibration/useAutoCalibration';
 import { CameraPreview, type PreviewMode } from './components/CameraPreview';
 import { NumberField, Slider, Toggle } from './components/Controls';
@@ -31,7 +31,11 @@ export function App() {
     onFrame: frame => { if (fusionRef.current) primary.ingestFrame(frame, fusionRef.current[1], false); },
   });
   const [view, setView] = useState<SceneView>('orbit');
-  const [colorMode, setColorMode] = useState<ColorMode>('rgb');
+  const [colorMode, setColorMode] = useState<ColorMode>('depth');
+  const [reduceTrails, setReduceTrails] = useState(false);
+  const [screenBoard, setScreenBoard] = useState(true);
+  const [boardWidth, setBoardWidth] = useState('');
+  const squareMeters = screenBoard ? screenSquareMeters(boardWidth) : SQUARE_METERS;
   const [follow, setFollow] = useState(false);
   const [skeleton, setSkeleton] = useState(false);
   const [trail, setTrail] = useState(true);
@@ -83,6 +87,9 @@ export function App() {
   useEffect(() => {
     sceneRef.current?.setCameraGuide(guideHeight, guideFov);
   }, [guideHeight, guideFov, sceneRef]);
+
+  useEffect(() => { sceneRef.current?.setReduceTrails(reduceTrails); }, [reduceTrails, sceneRef]);
+  useEffect(() => { sceneRef.current?.setOrientationGuides(guideHeight, aligned); }, [guideHeight, aligned, sceneRef]);
 
   const changeCapture = (patch: Partial<CaptureSettings>) => {
     setCapture(previous => ({ ...previous, ...patch }));
@@ -148,6 +155,8 @@ export function App() {
     <main className="workbench">
       <Viewport
         stageRef={primary.stageRef} view={view} onView={changeView} onZoom={direction => sceneRef.current?.zoomBy(direction)}
+        onFit={() => { setFollow(false); sceneRef.current?.fitScene(); }}
+        reduceTrails={reduceTrails} onReduceTrails={setReduceTrails}
         colorMode={colorMode} onColorMode={setColorMode} range={capture} source={source} paused={paused}
         combining={combining}
         onPause={() => { primary.setPaused(!paused); secondary.setPaused(!paused); }}
@@ -200,7 +209,15 @@ export function App() {
         <section className="input-section rig-section">
           <div className="section-heading"><h3>Camera rig</h3><span>{activeCount} active</span></div>
           {(dualCapture || showSecond) && <div className="rig-calibration">
-            <a className="inline-link" href="/calibration/afterimage-charuco.svg" download>Download calibration board</a>
+            <label className="screen-choice"><input type="checkbox" checked={screenBoard} disabled={calibration.calibrating}
+              onChange={event => setScreenBoard(event.target.checked)} /> Use a screen</label>
+            {screenBoard ? <>
+              <a className="inline-link" href="/calibration/screen.html" target="_blank" rel="noreferrer">Open screen pattern</a>
+              {' · '}<a href="/calibration/screen.html" download="afterimage-screen-pattern.html">Download offline copy</a>
+              <p id="screen-width-hint" className="muted small-note">Open the pattern on a phone or tablet. Measure all seven squares edge to edge, excluding the white border. Keep zoom and orientation fixed.</p>
+              <label className="screen-choice">Grid width (mm) <input aria-describedby="screen-width-hint" type="number" min="1" max="1000" step="any" value={boardWidth}
+                disabled={calibration.calibrating} onChange={event => setBoardWidth(event.target.value)} /></label>
+            </> : <a className="inline-link" href="/calibration/afterimage-charuco.svg" download>Download printable board</a>}
             <p className={`small-note ${calibration.progress?.type === 'error' ? 'error' : 'muted'}`} role="status" aria-label="Calibration status">
               {calibration.calibrating && calibration.progress?.type === 'sample'
                 ? `${calibration.progress.accepted}/${CALIBRATION_VIEWS} views. ${calibration.progress.message}`
@@ -209,11 +226,11 @@ export function App() {
                   : aligned ? activeCount === 2 ? 'Calibrated. Both feeds share one 3D scene.' : 'Calibrated. Start both cameras to combine their views.'
                     : formatChanged ? 'Camera format changed. Recalibrate to combine the feeds.' : 'Start both cameras and calibrate to combine their views.'}
             </p>
-            {calibration.awaitingFloor && <button className="button primary full camera-action" onClick={calibration.beginFloor}>Board is on the floor</button>}
+            {calibration.awaitingFloor && <button className="button primary full camera-action" onClick={calibration.beginFloor}>{screenBoard ? 'Screen is on the floor' : 'Board is on the floor'}</button>}
             {calibration.calibrating
               ? <button className="button secondary full camera-action" onClick={calibration.cancel}>Cancel calibration</button>
-              : <button className="button secondary full camera-action" disabled={activeCount !== 2 || !firstId || !actualSecondId || firstId === actualSecondId}
-                onClick={calibration.start}>{aligned ? 'Recalibrate cameras' : 'Calibrate cameras'}</button>}
+              : <button className="button secondary full camera-action" disabled={!squareMeters || activeCount !== 2 || !firstId || !actualSecondId || firstId === actualSecondId}
+                onClick={() => calibration.start(squareMeters, screenBoard)}>{aligned ? 'Recalibrate cameras' : 'Calibrate cameras'}</button>}
           </div>}
           <button className="inline-link" onClick={() => setHelp('rig')}>Camera rig help</button>
         </section>

@@ -75,8 +75,8 @@ export function boardMovement(first: BoardView, second: BoardView): number {
   return count >= 6 ? Math.sqrt(sum / count) : Infinity;
 }
 
-function points(cv: OpenCV, view: BoardView): [Mat, Mat] {
-  return [cv.matFromArray(view.ids.length, 1, cv.CV_32FC3, view.ids.flatMap(boardCorner)),
+function points(cv: OpenCV, view: BoardView, squareMeters = SQUARE_METERS): [Mat, Mat] {
+  return [cv.matFromArray(view.ids.length, 1, cv.CV_32FC3, view.ids.flatMap(id => boardCorner(id, squareMeters))),
     cv.matFromArray(view.ids.length, 1, cv.CV_32FC2, view.pixels)];
 }
 
@@ -121,9 +121,9 @@ export function fitLens(cv: OpenCV, views: BoardView[]): Lens {
   }
 }
 
-export function fitFloorPose(cv: OpenCV, lens: Lens, view: BoardView, id: string): CameraCalibration {
+export function fitFloorPose(cv: OpenCV, lens: Lens, view: BoardView, id: string, squareMeters = SQUARE_METERS): CameraCalibration {
   const { fx, fy, cx, cy } = lens.intrinsics;
-  const [object, image] = points(cv, view);
+  const [object, image] = points(cv, view, squareMeters);
   const matrix = cv.matFromArray(3, 3, cv.CV_64F, [fx, 0, cx, 0, fy, cy, 0, 0, 1]);
   const distortion = cv.matFromArray(1, 5, cv.CV_64F, lens.distortion!);
   const rotation = new cv.Mat(), translation = new cv.Mat(), rotationMatrix = new cv.Mat(), reprojected = new cv.Mat();

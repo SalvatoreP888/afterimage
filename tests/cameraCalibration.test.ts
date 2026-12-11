@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boardCorner, CALIBRATION_VIEWS } from '../src/calibration/board';
+import { boardCorner, CALIBRATION_VIEWS, screenSquareMeters } from '../src/calibration/board';
 import { fitFloorPose, fitLens, loadOpenCV, orientRoom } from '../src/calibration/solve';
 import { backprojectCalibrated } from '../src/core/projection';
 import type { Vec3 } from '../src/core/types';
@@ -49,4 +49,21 @@ test('calibrates two lenses and aligns their rays in a shared room frame', async
     return backprojectCalibrated(u, v, cameraPoint[2], frame.width, frame.height, camera);
   });
   unprojected.forEach(([x, y, z]) => { close(x, 0.3); close(y, 0); close(z, -1.4); });
+});
+
+test('recovers camera separation at two measured screen widths', async () => {
+  const { cv } = await loadOpenCV();
+  const lens = { ...frame, intrinsics, distortion: [0, 0, 0, 0, 0] };
+  const angle = 0.45, cosine = Math.cos(angle), sine = Math.sin(angle);
+  const floor = (offset: number) => view(([x, y, z]) =>
+    [x - offset, cosine * (0.65 + z) - sine * (1.5 - y), sine * (0.65 + z) + cosine * (1.5 - y)]);
+  for (const width of ['105', '175']) {
+    const square = screenSquareMeters(width);
+    assert.ok(square);
+    const rig = orientRoom([fitFloorPose(cv, lens, floor(-0.2), 'cam-1', square), fitFloorPose(cv, lens, floor(0.2), 'cam-2', square)]);
+    close(rig[1].worldFromCamera[3], 0.4 * Number(width) / 245);
+  }
+  for (const invalid of ['', '0', '-35', 'Infinity', 'abc', '1001']) {
+    assert.equal(screenSquareMeters(invalid), undefined);
+  }
 });

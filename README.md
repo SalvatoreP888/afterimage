@@ -51,7 +51,10 @@ a webcam measurement. No camera permission is needed for Demo.
 
 - Drag the scene to orbit. Scroll, pinch, or use the zoom buttons.
 - Choose **Front** or **Top** to understand the depth and trajectory.
-- At **Color by**, try **Depth** or **Recency**. Both modes preserve the same
+- Use **Fit scene** to center visible points after zooming or panning. The floor
+  and forward arrow help you stay oriented. **Reduce trails** fades moving-person
+  points faster in the viewer without changing exports.
+- At **Color by**, try **Original color** or **Recency**. Both modes preserve the same
   opacity and geometry as the original RGB view.
 - Pause observations to watch stored surfaces fade.
 - Increase **Scene half-life** to keep room observations visible longer.
@@ -80,18 +83,21 @@ until you allow camera access. Stop a camera before changing its input.
 
 1. Choose a different device under **Camera 2 input**. Use **Start webcams** to
    start both, or **Start camera 2** to add a feed while Camera 1 is running.
-2. Mount both cameras so they can see the same area. Download the calibration
-   board from **Camera rig**. Print at 100% scale, check that a square is 35 mm
-   wide, and mount the sheet flat.
-3. Choose **Calibrate cameras**. Move and tilt the board through different
-   positions where both cameras can see it. After the app collects 12 views,
-   place the board flat on the floor, pattern up, and choose **Board is on the floor**.
-   Hold it still until the app reports that calibration is complete.
+2. Mount both cameras so they can see the same area. Under **Camera rig**, open
+   the screen pattern on a phone or tablet, or transfer the offline HTML file.
+   If using full screen, enter it before measuring. Measure the seven squares
+   across in millimeters, excluding the white border, and enter **Grid width**.
+   Keep screen zoom and orientation fixed. For paper, turn off **Use a screen**,
+   print the board at 100% scale, and check that one square is 35 mm wide.
+3. Choose **Calibrate cameras**. Move and tilt the pattern through different
+   positions where both cameras can see it. After 12 views, place the screen or
+   board flat on the floor, pattern up, and confirm in the app. Hold it still
+   until calibration completes.
 4. Use the shared 3D viewer or **Export PLY**. Recalibrate if you move a camera
    or change its zoom or capture format.
 
 The app fits lens parameters and the relative camera poses locally from the
-printed ChArUco checkerboard. It projects each feed's estimated depth into the
+ChArUco checkerboard. It projects each feed's estimated depth into the
 same room frame and blends observations that land in the same voxel. Independent
 monocular depth estimates and different capture times can leave offsets or
 ghosting. Two feeds require more processing and can lower the depth update rate.

@@ -5,12 +5,15 @@ import type { Metrics, Source } from '../useCapture';
 import { Icon } from './Icon';
 
 const VIEWS = { orbit: 'Orbit', front: 'Front', top: 'Top' } as const;
-const MODES = { rgb: 'Original', depth: 'Depth', recency: 'Recency' } as const;
+const MODES = { rgb: 'Original color', depth: 'Depth', recency: 'Recency' } as const;
 
 interface ViewportProps {
   stageRef: RefObject<HTMLDivElement | null>;
   view: SceneView;
   onView: (view: SceneView) => void;
+  onFit: () => void;
+  reduceTrails: boolean;
+  onReduceTrails: (on: boolean) => void;
   onZoom: (direction: 1 | -1) => void;
   colorMode: ColorMode;
   onColorMode: (mode: ColorMode) => void;
@@ -29,7 +32,7 @@ interface ViewportProps {
 }
 
 export function Viewport({
-  stageRef, view, onView, onZoom, colorMode, onColorMode, range, source, paused, onPause, onStart, startLabel, startDisabled, combining,
+  stageRef, view, onView, onZoom, onFit, reduceTrails, onReduceTrails, colorMode, onColorMode, range, source, paused, onPause, onStart, startLabel, startDisabled, combining,
   activity, rendererMode, sceneError, metrics,
 }: ViewportProps) {
   const { cameraActive, live, loading, requesting } = activity;
@@ -57,8 +60,10 @@ export function Viewport({
           )}
         </div>
       </div>
-      {colorMode === 'depth' && <ColorLegend mode="depth" start={`Near · ${range.near} m`} end={`Far · ${range.far} m`} description="Estimated distance from the capture camera" />}
-      {colorMode === 'recency' && <ColorLegend mode="recency" start="Latest" end="Older" description="Hue changes over three half-lives since the last observation" />}
+      {colorMode === 'depth' && <ColorLegend mode="depth" start={`Near · ${range.near} m`} end={`Far · ${range.far} m`} description="Approximate depth along the forward direction of Camera 1" />}
+      {colorMode === 'depth' && <span className="scene-explanation">Estimated depth along Camera 1’s forward direction</span>}
+      <label className="scene-trail-control"><input type="checkbox" checked={reduceTrails} onChange={event => onReduceTrails(event.target.checked)} /> Reduce trails</label>
+      {colorMode === 'recency'  && <ColorLegend mode="recency" start="Latest" end="Older" description="Hue changes over three half-lives since the last observation" />}
     </div>
 
     <div className="scene-wrap">
@@ -86,7 +91,7 @@ export function Viewport({
         <div className="zoom-controls" role="group" aria-label="Viewport navigation">
           <button className="scene-button" onClick={() => onZoom(-1)} disabled={!!sceneError} aria-label="Zoom out" title="Zoom out"><Icon name="minus" /></button>
           <button className="scene-button" onClick={() => onZoom(1)} disabled={!!sceneError} aria-label="Zoom in" title="Zoom in"><Icon name="plus" /></button>
-          <button className="scene-button" onClick={() => onView('orbit')} disabled={!!sceneError} aria-label="Reset camera view" title="Reset camera view"><Icon name="center" /></button>
+          <button className="scene-button scene-fit" onClick={onFit} disabled={!!sceneError || !metrics.splats}><Icon name="center" /> Fit scene</button>
         </div>
       </div>
     </div>

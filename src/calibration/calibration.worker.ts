@@ -1,10 +1,10 @@
-import { CALIBRATION_VIEWS, type CalibrationMessage } from './board';
+import { CALIBRATION_VIEWS, type CalibrationMessage, type CalibrationSample } from './board';
 import { boardMovement, createBoardDetector, detectBoard, fitFloorPose, fitLens, loadOpenCV, orientRoom } from './solve';
 
 type BoardView = ReturnType<typeof detectBoard>;
 type Lens = ReturnType<typeof fitLens>;
 const scope = self as unknown as {
-  onmessage: ((event: MessageEvent<[ImageData, ImageData]>) => void) | null;
+  onmessage: ((event: MessageEvent<CalibrationSample>) => void) | null;
   postMessage: (message: CalibrationMessage) => void;
 };
 const ready = loadOpenCV().then(({ cv }) => ({ cv, detector: createBoardDetector(cv) }));
@@ -16,7 +16,9 @@ let stillCount = 0;
 scope.onmessage = async ({ data }) => {
   try {
     const { cv, detector } = await ready;
-    const pair: [BoardView, BoardView] = [detectBoard(cv, detector, data[0]), detectBoard(cv, detector, data[1])];
+    const { images, squareMeters, screen } = data;
+    const target = screen ? 'screen' : 'checkerboard';
+    const pair: [BoardView, BoardView] = [detectBoard(cv, detector, images[0]), detectBoard(cv, detector, images[1])];
     const changedSize = pair.some((view, i) => captured[i][0] &&
       (view.width !== captured[i][0].width || view.height !== captured[i][0].height));
     if (changedSize) throw new Error('Camera resolution changed. Restart calibration.');
@@ -29,18 +31,18 @@ scope.onmessage = async ({ data }) => {
       }
       if (captured[0].length < CALIBRATION_VIEWS) {
         scope.postMessage({ type: 'sample', accepted: captured[0].length,
-          message: visible ? 'Move and tilt the board through different positions in both views.' : 'Show the printed checkerboard clearly to both cameras.' });
+          message: visible ? 'Move and tilt the board through different positions in both views.' : `Show the ${target} clearly to both cameras.` });
         return;
       }
       lenses = [fitLens(cv, captured[0]), fitLens(cv, captured[1])];
-      scope.postMessage({ type: 'floor', message: 'Place the checkerboard flat on the floor, pattern up, then hold it still in both views.' });
+      scope.postMessage({ type: 'floor', message: `Place the ${target} flat on the floor, pattern up, then hold it still in both views.` });
       return;
     }
 
     if (!visible) {
       still = undefined;
       stillCount = 0;
-      scope.postMessage({ type: 'floor', message: 'Keep the checkerboard flat on the floor and visible to both cameras.' });
+      scope.postMessage({ type: 'floor', message: `Keep the ${target} flat on the floor and visible to both cameras.` });
       return;
     }
     if (!still || pair.some((view, i) => boardMovement(view, still![i]) > 1.5)) {
@@ -48,11 +50,11 @@ scope.onmessage = async ({ data }) => {
       stillCount = 0;
     }
     if (++stillCount < 4) {
-      scope.postMessage({ type: 'floor', message: 'Place the checkerboard flat on the floor, pattern up, then hold it still in both views.' });
+      scope.postMessage({ type: 'floor', message: `Place the ${target} flat on the floor, pattern up, then hold it still in both views.` });
       return;
     }
     try {
-      const cameras = orientRoom([fitFloorPose(cv, lenses[0], pair[0], 'cam-1'), fitFloorPose(cv, lenses[1], pair[1], 'cam-2')]);
+      const cameras = orientRoom([fitFloorPose(cv, lenses[0], pair[0], 'cam-1', squareMeters), fitFloorPose(cv, lenses[1], pair[1], 'cam-2', squareMeters)]);
       scope.postMessage({ type: 'result', cameras });
     } catch (error) {
       still = undefined;

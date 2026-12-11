@@ -1,7 +1,7 @@
-import type { FadeSettings, SplatBuffers, TrackState, Vec3 } from '../core/types';
+import type { CameraCalibration, FadeSettings, SplatBuffers, TrackState, Vec3 } from '../core/types';
 import { opacityAt } from '../core/TemporalSplatMap';
 import {
-  cameraFrustum, GRID_LAYERS, hex, POSE_EDGES, rampAt, RECENCY_SPAN, SCENE_BACKGROUND,
+  fitVisibleScene, FLOOR_ARROW, OrientationGuides, REDUCED_MOTION_HALF_LIFE, cameraFrustum, GRID_LAYERS, hex, POSE_EDGES, rampAt, RECENCY_SPAN, SCENE_BACKGROUND,
   TRACK_COLOR, TRACK_RING, viewerFov, VIEW_MAX_DISTANCE, VIEW_MIN_DISTANCE,
   VIEW_OFFSETS, VIEW_TARGET, VIEW_ZOOM_STEP, type ColorMode, type SceneView,
 } from './visualization';
@@ -55,7 +55,11 @@ export class SoftwareSplatScene {
   private fpsStart = performance.now();
   private _fps = 0;
 
+  private guides: OrientationGuides;
+  private reduceTrails = false;
+
   constructor(private container: HTMLElement) {
+    this.guides = new OrientationGuides(container);
     this.canvas = document.createElement('canvas');
     const context = this.canvas.getContext('2d', { alpha: false });
     if (!context) throw new Error('This browser cannot create either a WebGL or a 2D scene.');
@@ -113,6 +117,25 @@ export class SoftwareSplatScene {
   setSkeleton(on:boolean):void { this.skeleton=on; }
   setTrail(on:boolean):void { this.showTrail=on; }
   clearTrail():void { this.trail=[]; this.track=undefined; }
+
+  setOrientationGuides(height: number, cameras?: readonly CameraCalibration[]): void {
+    this.guides.set(height, cameras);
+  }
+
+  setReduceTrails(on: boolean): void {
+    this.reduceTrails = on;
+  }
+
+  fitScene(): void {
+    const fit = fitVisibleScene(this.buffers, performance.now() / 1000 + this.clockOffset, this.displayFade(), this.width / this.height);
+    if (!fit) return;
+    this.target = fit.center;
+    this.distance = fit.distance;
+  }
+
+  private displayFade(): FadeSettings {
+    return this.reduceTrails ? { ...this.fade, motionHalfLife: Math.min(this.fade.motionHalfLife, REDUCED_MOTION_HALF_LIFE) } : this.fade;
+  }
 
   setView(view: SceneView): void {
     this.target = [...(this.follow && this.track ? this.track.position : VIEW_TARGET)];
@@ -219,15 +242,17 @@ export class SoftwareSplatScene {
       const stroke = hex(color);
       for (const [a, b] of segments) this.line(a, b, stroke, opacity, .8);
     }
+    for (const [a, b] of FLOOR_ARROW) this.line(a, b, "#ace0d6", 1, 2);
     // This guide uses the assumed capture origin, independently of the virtual viewpoint.
     for (const [a, b] of this.frustum) {
       this.line([a[0], a[1] + this.cameraHeight, a[2]], [b[0], b[1] + this.cameraHeight, b[2]], '#96c5c1', .77);
     }
 
     const data=this.buffers,draw:DrawPoint[]=[];
+    const fade = this.displayFade();
     if(data)for(const i of this.selected){
       const dynamic = !!data.dynamic[i];
-      const alpha = opacityAt(data.born[i], data.lastSeen[i], data.confidence[i], dynamic, now, this.fade);
+      const alpha = opacityAt(data.born[i], data.lastSeen[i], data.confidence[i], dynamic, now, fade);
       if (alpha < .014) continue;
       const base = i * 3;
       const z = data.positions[base + 2];
@@ -239,7 +264,7 @@ export class SoftwareSplatScene {
       if (this.colorMode === 'rgb') {
         sprite = this.sprite(data.colors[base], data.colors[base + 1], data.colors[base + 2]);
       } else {
-        const halfLife = Math.max(.02, dynamic ? this.fade.motionHalfLife : this.fade.halfLife);
+        const halfLife = Math.max(.02, dynamic ? fade.motionHalfLife : fade.halfLife);
         const { near, far } = this.depthRange;
         const value = this.colorMode === 'depth' ? (-z - near) / (far - near) : (now - data.lastSeen[i]) / (halfLife * RECENCY_SPAN);
         sprite = this.sprite(...rampAt(this.colorMode, value));
@@ -274,10 +299,12 @@ export class SoftwareSplatScene {
     const time=performance.now();if(document.hidden||time-this.lastRender<49)return;
     const dt=Math.min(.1,(time-this.lastRender)/1000);this.lastRender=time;
     this.draw(time/1000+this.clockOffset,dt);this.frames++;
+    this.guides.draw(point => this.project(point), this.width, this.height);
     if(time-this.fpsStart>800){this._fps=this.frames*1000/(time-this.fpsStart);this.frames=0;this.fpsStart=time;}
   };
 
   dispose():void {
+    this.guides.clear();
     this.disposed=true;cancelAnimationFrame(this.raf);this.observer.disconnect();
     this.canvas.removeEventListener('pointerdown',this.pointerDown);this.canvas.removeEventListener('pointermove',this.pointerMove);
     this.canvas.removeEventListener('pointerup',this.pointerUp);this.canvas.removeEventListener('pointercancel',this.pointerUp);
