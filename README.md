@@ -1,6 +1,6 @@
 # Afterimage — live spatial capture prototype
 
-Turn one webcam view into a live, estimated 3D surface. Fresh observations fade
+Turn one or two webcam views into a live, estimated 3D surface. Fresh observations fade
 in, old observations fade out, and a person can be followed in the 3D viewer.
 The included synthetic demo lets you explore the interface before using a camera.
 
@@ -62,6 +62,10 @@ a webcam measurement. No camera permission is needed for Demo.
 
 ### Start the webcam
 
+The camera input selectors automatically list video devices available to your browser and
+refresh as devices connect or disconnect. Some browsers hide the full list
+until you allow camera access. Stop a camera before changing its input.
+
 1. Select your preferred inference device, then choose **Start webcam**.
 2. Allow the browser to use your camera. Audio is never requested.
 3. Wait for the depth and optional pose models to download on first use. This
@@ -71,6 +75,26 @@ a webcam measurement. No camera permission is needed for Demo.
    a sharp image and a clear view of your torso help tracking.
 5. Use **RGB / Depth** to compare the input with the estimated relative depth.
 6. Try **Follow person**, then move sideways and toward or away from the camera.
+
+### Combine two cameras
+
+1. Choose a different device under **Camera 2 input**. Use **Start webcams** to
+   start both, or **Start camera 2** to add a feed while Camera 1 is running.
+2. Mount both cameras so they can see the same area. Download the calibration
+   board from **Camera rig**. Print at 100% scale, check that a square is 35 mm
+   wide, and mount the sheet flat.
+3. Choose **Calibrate cameras**. Move and tilt the board through different
+   positions where both cameras can see it. After the app collects 12 views,
+   place the board flat on the floor, pattern up, and choose **Board is on the floor**.
+   Hold it still until the app reports that calibration is complete.
+4. Use the shared 3D viewer or **Export PLY**. Recalibrate if you move a camera
+   or change its zoom or capture format.
+
+The app fits lens parameters and the relative camera poses locally from the
+printed ChArUco checkerboard. It projects each feed's estimated depth into the
+same room frame and blends observations that land in the same voxel. Independent
+monocular depth estimates and different capture times can leave offsets or
+ghosting. Two feeds require more processing and can lower the depth update rate.
 
 The depth model is approximately 99 MB in the WebGPU configuration or 27 MB in
 the CPU configuration, plus the pose model and runtime files. Download progress
@@ -150,8 +174,8 @@ It includes a printable board and an explicitly synthetic four-camera fixture.
 
 For a real four-camera system, the next work is simultaneous capture, a shared
 exposure clock, cross-view person matching, live track streaming and consistent
-metric depth before dense surface fusion. The four slots shown in the interface
-describe this planned rig; the browser currently consumes one live camera.
+metric depth for accurate dense surface fusion. The browser can combine two
+calibrated cameras in a shared viewer with estimated depth.
 Do not expect four independently inferred relative-depth images to align merely
 because their camera poses are known.
 
@@ -176,8 +200,8 @@ npm run build
 npm run preview
 ```
 
-The TypeScript suite currently contains **15 tests** for projection, temporal
-memory, export structure, synthetic demo behavior and depth normalization.
+The TypeScript suite covers projection, temporal memory, export structure,
+synthetic demo behavior, depth normalization, and two-camera calibration.
 The Python toolkit contains **12 tests** for coordinate transforms, metric
 triangulation, distortion and invalid-observation rejection:
 

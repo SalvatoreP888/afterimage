@@ -19,6 +19,9 @@ interface ViewportProps {
   paused: boolean;
   onPause: () => void;
   onStart: () => void;
+  startLabel: string;
+  startDisabled: boolean;
+  combining: boolean;
   activity: { cameraActive: boolean; live: boolean; loading: boolean; requesting: boolean };
   rendererMode: 'gpu' | 'software';
   sceneError: string;
@@ -26,13 +29,13 @@ interface ViewportProps {
 }
 
 export function Viewport({
-  stageRef, view, onView, onZoom, colorMode, onColorMode, range, source, paused, onPause, onStart,
+  stageRef, view, onView, onZoom, colorMode, onColorMode, range, source, paused, onPause, onStart, startLabel, startDisabled, combining,
   activity, rendererMode, sceneError, metrics,
 }: ViewportProps) {
   const { cameraActive, live, loading, requesting } = activity;
   const demo = source === 'demo';
   const running = !paused && (demo || live);
-  const sceneStatus = paused ? 'Observations paused' : demo ? 'Demo running' : live ? 'Webcam running' : loading ? 'Preparing webcam' : 'Waiting for webcam';
+  const sceneStatus = paused ? 'Observations paused' : demo ? 'Demo running' : combining ? 'Two cameras combined' : live ? 'Webcam running' : loading ? 'Preparing webcam' : 'Waiting for webcam';
   const track = metrics.track ? (demo ? 'Simulated' : 'Estimated') : '—';
 
   return <section className="viewport-panel" aria-labelledby="viewport-title">
@@ -74,7 +77,7 @@ export function Viewport({
         <Icon name="camera" />
         <h3>Webcam is off</h3>
         <p>Start your webcam to see an estimated 3D view of your space.</p>
-        <button className="button primary" onClick={onStart}>Start webcam</button>
+        <button className="button primary" onClick={onStart} disabled={startDisabled}>{startLabel}</button>
       </div>}
       {loading && <div className="loading-notice" role="status"><span className="spinner" />{requesting ? 'Allow camera access to begin' : 'Loading depth models on this device'}</div>}
 

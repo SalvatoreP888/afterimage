@@ -10,6 +10,14 @@ The room convention is right +X, up +Y, backward +Z. The unmirrored camera is at
 
 These approximate distances are useful for visualization. They are not measured room coordinates. MediaPipe's world landmarks are hip-relative; the estimated image-space hip depth anchors them in the viewer. A real calibrated multicamera system should replace this anchor with triangulated room coordinates.
 
+In two-camera mode the browser fits each lens and both poses from a printed
+ChArUco checkerboard. It undistorts each pixel ray and transforms each sample to
+the common room frame with its floor at y=0. Camera 1 defines the horizontal forward
+direction. The two streams feed one voxel cache with their own frame timestamps.
+Near/far still map estimated relative depth, so calibrated pose alone does not
+correct independent depth errors or synchronize exposures. Live person tracking
+uses Camera 1.
+
 ## Temporal memory
 
 Each voxel stores position, RGB, radius, heuristic confidence, birth time, and last observation time. Static and person-mask observations use separate voxel namespaces. Repeated observations update the same voxel while keeping its birth time. The LRU cache has a hard capacity; default 65,000 cells. Out-of-order observations cannot refresh existing cells.

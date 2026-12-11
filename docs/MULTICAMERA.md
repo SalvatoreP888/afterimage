@@ -1,10 +1,9 @@
 # Adding four room cameras
 
-The browser prototype currently consumes **one webcam**. Its inferred depth gives
-an approximate 3D view. This folder supplies a separate, executable foundation for
-measured room coordinates: camera calibration and triangulation of corresponding
-2D landmarks. It does **not** open four cameras, synchronize their streams, assign
-identities across them, or fuse their dense Gaussian surfaces automatically.
+The browser prototype can combine **two webcams** into a shared, approximate 3D
+view using [automatic checkerboard calibration](../README.md#combine-two-cameras).
+This toolkit supplies a separate, executable workflow for measuring room coordinates
+and triangulating corresponding 2D landmarks from multiple fixed cameras.
 
 ## What this toolkit does
 

@@ -5,16 +5,23 @@ import { sampleDemo } from './core/demo';
 import { SplatScene } from './scene/SplatScene';
 import { SoftwareSplatScene } from './scene/SoftwareSplatScene';
 import { clamp01, DEPTH_PREVIEW_COLORS } from './scene/visualization';
-import type { CaptureSettings, DepthFrame, FadeSettings, SplatSample, TrackState } from './core/types';
+import type { CameraCalibration, CaptureSettings, DepthFrame, FadeSettings, SplatSample, TrackState } from './core/types';
 import { VisionPipeline } from './vision/VisionPipeline';
 
 export type Source = 'demo' | 'webcam';
 export type CapturePhase = 'off' | 'requesting' | 'loading' | 'running' | 'error';
-export interface CaptureStatus { phase: CapturePhase; message: string; progress?: number; backend?: string; }
+export interface CaptureStatus { phase: CapturePhase; message: string; progress?: number; backend?: string; deviceId?: string; }
 export interface Metrics { splats: number; renderFps: number; inferenceMs: number; captureFps: number; track?: TrackState; }
 const nowSeconds = () => performance.now() / 1000;
 
-export function useCapture(fade: FadeSettings, capture: CaptureSettings) {
+interface CaptureOptions {
+  initialSource: Source;
+  refreshDevices: () => Promise<void>;
+  getCalibration?: () => CameraCalibration | undefined;
+  onFrame?: (frame: DepthFrame) => void;
+}
+
+export function useCapture(fade: FadeSettings, capture: CaptureSettings, { initialSource, refreshDevices, getCalibration, onFrame }: CaptureOptions) {
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewRef = useRef<HTMLCanvasElement>(null);
@@ -25,19 +32,22 @@ export function useCapture(fade: FadeSettings, capture: CaptureSettings) {
   const streamRef = useRef<MediaStream | null>(null);
   const generation = useRef(0);
   const renderDirty = useRef(true);
-  const settingsRef = useRef({ fade, capture });
-  settingsRef.current = { fade, capture };
-  const sourceRef = useRef<Source>('demo');
+  const settingsRef = useRef({ fade, capture, getCalibration, onFrame });
+  settingsRef.current = { fade, capture, getCalibration, onFrame };
+  const sourceRef = useRef(initialSource);
   const pausedRef = useRef(false);
   const trackRef = useRef<TrackState | undefined>(undefined);
   const counters = useRef({ inferenceMs: 0, captureFps: 0, previousFrame: 0 });
-  const [source, setSourceState] = useState<Source>('demo');
+  const [source, setSourceState] = useState(initialSource);
   const [paused, setPausedState] = useState(false);
   const [status, setStatus] = useState<CaptureStatus>({ phase: 'off', message: 'Waiting for webcam' });
   const [sceneError, setSceneError] = useState('');
   const [rendererMode, setRendererMode] = useState<'gpu' | 'software'>('gpu');
   const [metrics, setMetrics] = useState<Metrics>({ splats: 0, renderFps: 0, inferenceMs: 0, captureFps: 0 });
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const requesting = status.phase === 'requesting';
+  const loading = requesting || status.phase === 'loading';
+  const live = status.phase === 'running';
+  const activity = { cameraActive: loading || live, live, loading, requesting };
 
   const clearScene = useCallback(() => {
     mapRef.current.clear(); renderDirty.current = true; trackRef.current = undefined; sceneRef.current?.setTrack(undefined); sceneRef.current?.clearTrail();
@@ -46,7 +56,6 @@ export function useCapture(fade: FadeSettings, capture: CaptureSettings) {
 
   const releaseCamera = useCallback(() => {
     generation.current += 1;
-    pipelineRef.current?.stop();
     void pipelineRef.current?.dispose();
     pipelineRef.current = null;
     if (streamRef.current) for (const track of streamRef.current.getTracks()) { track.onended = null; track.stop(); }
@@ -69,14 +78,22 @@ export function useCapture(fade: FadeSettings, capture: CaptureSettings) {
     pausedRef.current = next; setPausedState(next); pipelineRef.current?.setPaused(next);
   }, []);
 
-  const receiveFrame = useCallback((frame: DepthFrame) => {
+  const ingestFrame = useCallback((frame: DepthFrame, camera?: CameraCalibration, updateTrack = true) => {
     if (pausedRef.current || sourceRef.current !== 'webcam') return;
-    const capture = settingsRef.current.capture;
-    const { samples, track } = projectFrame(frame, capture);
+    const { samples, track } = projectFrame(frame, settingsRef.current.capture, camera);
     mapRef.current.ingest(samples, frame.timestamp);
     renderDirty.current = true;
-    trackRef.current = track;
-    sceneRef.current?.setTrack(track);
+    if (updateTrack) {
+      trackRef.current = track;
+      sceneRef.current?.setTrack(track);
+    }
+  }, []);
+
+  const receiveFrame = useCallback((frame: DepthFrame) => {
+    if (pausedRef.current || sourceRef.current !== 'webcam') return;
+    const { capture, getCalibration, onFrame } = settingsRef.current;
+    if (onFrame) onFrame(frame);
+    else ingestFrame(frame, getCalibration?.());
     const c = counters.current;
     const received = nowSeconds();
     if (c.previousFrame > 0) c.captureFps = c.captureFps ? c.captureFps * .7 + (1 / Math.max(.001, received - c.previousFrame)) * .3 : 1 / Math.max(.001, received - c.previousFrame);
@@ -100,7 +117,7 @@ export function useCapture(fade: FadeSettings, capture: CaptureSettings) {
         ctx.putImageData(new ImageData(pixels, frame.width, frame.height), 0, 0);
       }
     }
-  }, []);
+  }, [ingestFrame]);
 
   const startCamera = useCallback(async (deviceId?: string, device: 'webgpu' | 'wasm' = 'webgpu') => {
     releaseCamera(); clearScene();
@@ -112,18 +129,24 @@ export function useCapture(fade: FadeSettings, capture: CaptureSettings) {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...(deviceId ? { deviceId: { exact: deviceId } } : {}), width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } } });
       if (ticket !== generation.current) { stream.getTracks().forEach(t => t.stop()); return; }
       streamRef.current = stream;
+      const tracks = stream.getVideoTracks();
+      for (const track of tracks) {
+        track.onended = () => {
+          if (ticket !== generation.current) return;
+          releaseCamera();
+          void refreshDevices();
+          setStatus({ phase: 'error', message: 'The camera disconnected or its permission was removed. Reconnect it and try again.' });
+        };
+      }
+      void refreshDevices();
       const video = videoRef.current;
       if (!video) throw new Error('The camera preview is not ready. Try Start webcam again.');
       video.srcObject = stream;
       await video.play();
       if (ticket !== generation.current) return;
-      const availableDevices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
-      if (ticket !== generation.current) return;
-      setDevices(availableDevices);
-      for (const track of stream.getVideoTracks()) track.onended = () => { if (ticket === generation.current) { releaseCamera(); setStatus({ phase: 'error', message: 'The camera disconnected or its permission was removed. Reconnect it and try again.' }); } };
-      setStatus({ phase: 'loading', message: 'Loading depth model…' });
+      setStatus({ phase: 'loading', message: 'Loading depth model…', deviceId: tracks[0]?.getSettings().deviceId || deviceId });
       const pipeline = new VisionPipeline({
-        onFrame: frame => { if (ticket === generation.current) { receiveFrame(frame); setStatus(previous => previous.phase === 'running' ? previous : { phase: 'running', message: 'Live depth estimation', backend: frame.backend }); } },
+        onFrame: frame => { if (ticket === generation.current) { receiveFrame(frame); setStatus(previous => previous.phase === 'running' ? previous : { ...previous, phase: 'running', message: 'Live depth estimation', backend: frame.backend }); } },
         onStatus: update => {
           if (ticket !== generation.current) return;
           setStatus(previous => ({ ...previous, phase: update.phase === 'running' || update.phase === 'ready' ? 'running' : previous.phase === 'running' ? 'running' : 'loading', message: update.message, progress: update.progress, backend: update.backend || previous.backend }));
@@ -136,18 +159,40 @@ export function useCapture(fade: FadeSettings, capture: CaptureSettings) {
     } catch (error) {
       if (ticket !== generation.current) return;
       releaseCamera();
+      void refreshDevices();
       const e = error as Error;
-      const message = e.name === 'NotAllowedError' ? 'Camera permission was denied. Allow camera access for this page in your browser settings, then try again.' : e.name === 'NotFoundError' ? 'No webcam was found. Connect a camera and try again, or explore Demo.' : e.name === 'NotReadableError' ? 'The camera is busy or unavailable. Close another app using it, then try again.' : e.message;
+      let message = e.message;
+      if (e.name === 'NotAllowedError') message = 'Camera permission was denied. Allow camera access for this page in your browser settings, then try again.';
+      if (e.name === 'NotFoundError' || e.name === 'OverconstrainedError') {
+        if (deviceId) message = 'The selected camera is unavailable. Choose another camera and try again.';
+        else if (e.name === 'NotFoundError') message = 'No webcam was found. Connect a camera and try again, or explore Demo.';
+      }
+      if (e.name === 'NotReadableError') message = 'The camera is busy or unavailable. Close another app using it, then try again.';
       setStatus({ phase: 'error', message });
     }
-  }, [releaseCamera, clearScene, receiveFrame]);
+  }, [releaseCamera, clearScene, receiveFrame, refreshDevices]);
 
   useEffect(() => {
-    try { if (stageRef.current) sceneRef.current = new SplatScene(stageRef.current); }
-    catch {
-      try { if (stageRef.current) { sceneRef.current = new SoftwareSplatScene(stageRef.current); setRendererMode('software'); } }
-      catch (error) { setSceneError(`The 3D preview could not initialize. ${(error as Error).message}`); }
+    const stage = stageRef.current;
+    if (!stage) return;
+    setSceneError('');
+    try {
+      sceneRef.current = new SplatScene(stage);
+      setRendererMode('gpu');
+    } catch {
+      try {
+        sceneRef.current = new SoftwareSplatScene(stage);
+        setRendererMode('software');
+      } catch (error) {
+        setSceneError(`The 3D preview could not initialize. ${(error as Error).message}`);
+      }
     }
+    sceneRef.current?.setTrack(trackRef.current);
+    renderDirty.current = true;
+    return () => { sceneRef.current?.dispose(); sceneRef.current = null; };
+  }, []);
+
+  useEffect(() => {
     let lastStats = 0;
     let lastFade: FadeSettings | null = null;
     const timer = window.setInterval(() => {
@@ -183,17 +228,18 @@ export function useCapture(fade: FadeSettings, capture: CaptureSettings) {
     };
     document.addEventListener('visibilitychange', onVisibility);
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { pausedRef.current = true; setPausedState(true); }
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); releaseCamera(); sceneRef.current?.dispose(); sceneRef.current = null; };
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); releaseCamera(); };
   }, [releaseCamera]);
 
-  const exportPLY = useCallback(() => {
+  const exportPLY = useCallback((combined = false) => {
     const body = mapRef.current.exportPLY(nowSeconds(), settingsRef.current.fade);
     const url = URL.createObjectURL(new Blob([body], { type: 'text/plain' }));
-    const link = document.createElement('a'); link.href = url; link.download = `afterimage-${sourceRef.current}-${new Date().toISOString().replace(/[:.]/g, '-')}.ply`; link.click();
+    const label = combined ? 'combined' : sourceRef.current;
+    const link = document.createElement('a'); link.href = url; link.download = `afterimage-${label}-${new Date().toISOString().replace(/[:.]/g, '-')}.ply`; link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   }, []);
 
-  return { stageRef, videoRef, previewRef, sceneRef, source, setSource, paused, setPaused, status, sceneError, rendererMode, metrics, devices, startCamera, stopCamera, clearScene, exportPLY };
+  return { stageRef, videoRef, previewRef, sceneRef, source, setSource, paused, setPaused, status, activity, sceneError, rendererMode, metrics, startCamera, stopCamera, clearScene, ingestFrame, exportPLY };
 }
 
 function drawDemoPreview(canvas: HTMLCanvasElement | null, samples: SplatSample[]) {

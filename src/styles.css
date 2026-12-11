@@ -186,7 +186,9 @@ p { line-height: 1.55; }
 .preview-caption strong { font-size: .845rem; font-weight: 620; }
 .preview-caption span { color: var(--muted); font-size: .75rem; }
 .field-label { display: block; font-size: .875rem; font-weight: 560; margin-bottom: 7px; }
-.inference-label { margin-top: 15px; }
+.inference-label, .camera-secondary-label { margin-top: 15px; }
+.camera-action { margin-top: 9px; min-height: 34px; }
+.rig-calibration .inline-link { display: inline-block; }
 
 select {
   width: 100%;
