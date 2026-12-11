@@ -1,0 +1,170 @@
+{
+  "synthetic": true,
+  "landmarks": [
+    {
+      "name": "left_hip",
+      "personId": "synthetic-person",
+      "expectedPosition": [
+        0.12,
+        1.0,
+        -3.2
+      ],
+      "observations": [
+        {
+          "cameraId": "cam-1",
+          "timestamp": 1000.0,
+          "pixel": [
+            650.12607912881,
+            352.2055102057136
+          ],
+          "confidence": 0.95,
+          "width": 1280,
+          "height": 720
+        },
+        {
+          "cameraId": "cam-2",
+          "timestamp": 1000.002,
+          "pixel": [
+            691.9492771514196,
+            355.0982880342266
+          ],
+          "confidence": 0.95,
+          "width": 1280,
+          "height": 720
+        },
+        {
+          "cameraId": "cam-3",
+          "timestamp": 1000.004,
+          "pixel": [
+            734.7300663312769,
+            378.97411764705856
+          ],
+          "confidence": 0.95,
+          "width": 1280,
+          "height": 720
+        },
+        {
+          "cameraId": "cam-4",
+          "timestamp": 1000.006,
+          "pixel": [
+            554.8831327890218,
+            342.95137420718794
+          ],
+          "confidence": 0.95,
+          "width": 1280,
+          "height": 720
+        }
+      ]
+    },
+    {
+      "name": "right_hip",
+      "personId": "synthetic-person",
+      "expectedPosition": [
+        -0.12,
+        1.0,
+        -3.2
+      ],
+      "observations": [
+        {
+          "cameraId": "cam-1",
+          "timestamp": 1000.0,
+          "pixel": [
+            588.0507228485804,
+            355.0982880342266
+          ],
+          "confidence": 0.95,
+          "width": 1280,
+          "height": 720
+        },
+        {
+          "cameraId": "cam-2",
+          "timestamp": 1000.002,
+          "pixel": [
+            629.87392087119,
+            352.2055102057136
+          ],
+          "confidence": 0.95,
+          "width": 1280,
+          "height": 720
+        },
+        {
+          "cameraId": "cam-3",
+          "timestamp": 1000.004,
+          "pixel": [
+            725.1168672109782,
+            342.95137420718794
+          ],
+          "confidence": 0.95,
+          "width": 1280,
+          "height": 720
+        },
+        {
+          "cameraId": "cam-4",
+          "timestamp": 1000.006,
+          "pixel": [
+            545.2699336687231,
+            378.97411764705856
+          ],
+          "confidence": 0.95,
+          "width": 1280,
+          "height": 720
+        }
+      ]
+    },
+    {
+      "name": "nose",
+      "personId": "synthetic-person",
+      "expectedPosition": [
+        0,
+        1.65,
+        -3.12
+      ],
+      "observations": [
+        {
+          "cameraId": "cam-1",
+          "timestamp": 1000.0,
+          "pixel": [
+            627.1173560780691,
+            167.5710364759672
+          ],
+          "confidence": 0.95,
+          "width": 1280,
+          "height": 720
+        },
+        {
+          "cameraId": "cam-2",
+          "timestamp": 1000.002,
+          "pixel": [
+            652.8826439219309,
+            167.5710364759672
+          ],
+          "confidence": 0.95,
+          "width": 1280,
+          "height": 720
+        },
+        {
+          "cameraId": "cam-3",
+          "timestamp": 1000.004,
+          "pixel": [
+            699.8665846703236,
+            50.706319702601945
+          ],
+          "confidence": 0.95,
+          "width": 1280,
+          "height": 720
+        },
+        {
+          "cameraId": "cam-4",
+          "timestamp": 1000.006,
+          "pixel": [
+            580.1334153296764,
+            50.706319702601945
+          ],
+          "confidence": 0.95,
+          "width": 1280,
+          "height": 720
+        }
+      ]
+    }
+  ]
+}
